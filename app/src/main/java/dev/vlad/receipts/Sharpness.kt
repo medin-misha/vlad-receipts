@@ -1,0 +1,83 @@
+package dev.vlad.receipts
+
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+enum class Quality { CLEAR, BLURRY, DARK, BRIGHT, NO_DETAIL, TOO_SMALL }
+
+/** Input is 8-bit luminance, with the longer edge scaled to at most 1200 px. */
+object Sharpness {
+    const val SAMPLE_SIZE = 1200
+
+    fun check(gray: IntArray, width: Int, height: Int): Quality {
+        require(gray.size == width * height)
+        if (min(width, height) < 48 || max(width, height) < 480) return Quality.TOO_SMALL
+
+        // Ignore the outer edges of the sheet and require detail in separate regions.
+        val columns = (width / 150).coerceIn(2, 6)
+        val rows = (height / 150).coerceIn(2, 6)
+        val dx = width / 10
+        val dy = height / 10
+        val stepX = (width - 2 * dx) / columns
+        val stepY = (height - 2 * dy) / rows
+        var light = 0L
+        var clipped = 0
+        var detailed = 0
+        var sharp = 0
+        var centerSharp = false
+        var centerDetailed = false
+        val sharpByRow = IntArray(rows)
+        val sharpByColumn = IntArray(columns)
+        for (row in 0 until rows) {
+            for (col in 0 until columns) {
+                val x0 = dx + col * stepX
+                val y0 = dy + row * stepY
+                var edges = 0
+                var crispEdges = 0
+                for (y in y0 until y0 + stepY) {
+                    for (x in x0 until x0 + stepX) {
+                        val i = y * width + x
+                        light += gray[i]
+                        if (gray[i] >= 249) clipped++
+                        // Smooth across the edge to suppress high-frequency sensor noise.
+                        val gx = abs(gray[i + 1] + gray[i + width + 1] -
+                            gray[i - 1] - gray[i + width - 1]) / 2
+                        val gy = abs(gray[i + width] + gray[i + width + 1] -
+                            gray[i - width] - gray[i - width + 1]) / 2
+                        val slope = max(gx, gy)
+                        if (slope < 20) continue
+                        edges++
+                        // A narrow edge changes most of its brightness in two pixels.
+                        val wide = if (gx >= gy) abs(gray[i + 3] - gray[i - 3])
+                            else abs(gray[i + 3 * width] - gray[i - 3 * width])
+                        if (slope >= 42 && slope * 10 >= wide * 7) crispEdges++
+                    }
+                }
+                if (edges < stepX * stepY / 100) continue
+                detailed++
+                val central = col in columns / 3..(columns - 1 - columns / 3) &&
+                    row in rows / 3..(rows - 1 - rows / 3)
+                if (central) centerDetailed = true
+                if (crispEdges * 5 >= edges) {
+                    sharp++
+                    sharpByRow[row]++
+                    sharpByColumn[col]++
+                    if (central) centerSharp = true
+                }
+            }
+        }
+        val count = rows * columns * stepX * stepY
+        // A receipt can have a blank gutter between products and prices. In that case
+        // require repeated sharp features in separate columns as well as separate rows.
+        val separatedText = !centerDetailed && sharpByRow.count { it >= 2 } >= 2 &&
+            sharpByColumn.count { it >= 2 } >= 2
+        return when {
+            light / count < 60 -> Quality.DARK
+            clipped > count * 0.985 -> Quality.BRIGHT
+            detailed < 2 -> Quality.NO_DETAIL
+            (!centerSharp && !separatedText) || sharp < 2 || sharp * 2 < detailed -> Quality.BLURRY
+            else -> Quality.CLEAR
+        }
+    }
+}

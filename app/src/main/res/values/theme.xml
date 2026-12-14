@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Чеки</string>
+    <color name="brand">#125844</color>
+    <style name="Theme.Receipts" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F7F8F3</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>
