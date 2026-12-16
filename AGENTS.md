@@ -1,13 +1,13 @@
 # Чеки
 
-Сканер чеков для Android 10+. Kotlin, Jetpack Compose, CameraX и локальный Google ML Kit. Интерфейс и документация на русском языке.
+Сканер чеков для Android 10+. Kotlin, Jetpack Compose, CameraX и локальный Google ML Kit. Интерфейс на английском, документация на русском. Тексты Android находятся в `app/src/main/res/values/strings.xml`.
 
 ## Где искать код
 
 Исходники находятся в `app/src/main/java/dev/vlad/receipts/`.
 
 - `ReceiptsModel.kt` управляет экранами, съёмкой и сохранением. Камера и анализ кадров находятся в `Camera.kt` и `ReceiptAnalyzer.kt`.
-- `ReceiptStore.kt` сохраняет один чек в один PDF в `Download/Чеки/`. `SeriesStore.kt` хранит состав и порядок серий в SQLite. При пересъёмке сохраняй UUID чека и его позицию.
+- `ReceiptStore.kt` сохраняет один чек в один PDF в `Download/Receipts/` и читает старые PDF из `Download/Чеки/`. `SeriesStore.kt` хранит состав и порядок серий в SQLite. При пересъёмке сохраняй UUID чека и его позицию.
 - `ReceiptViewer.kt` отвечает за просмотр и свайпы. Поворот при просмотре не меняет PDF.
 
 ## Как проверить изменения

@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Как камера снимает чек · Чеки 0.15.0</title>
+<style>
+:root{
+  --paper:#f8f8f3; --ink:#132e2a; --muted:#4b645e; --green:#00644d;
+  --line:#d5ded6; --pale:#e5f1e8; --mint:#acffbf; --rust:#a74524;
+  --serif:Georgia,"Times New Roman",serif;
+  --mono:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace;
+}
+*{box-sizing:border-box}
+html{scroll-padding-top:28px}
+body{margin:0;color:var(--ink);background:var(--paper);font:18px/1.62 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
+::selection{background:#b4edc8;color:#072e24}
+a{color:var(--green);text-underline-offset:.2em;text-decoration-thickness:1px}
+a:hover{text-decoration:underline}
+button{color:inherit;background:transparent;cursor:pointer;font:inherit;border:0;padding:0}
+button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid #d57634;outline-offset:4px}
+h1,h2,h3,p,figure,dl,dd{margin:0}
+h1,h2,h3{text-wrap:balance}
+p{margin-top:16px;text-wrap:pretty}
+svg{display:block;width:100%;height:auto}
+.wrap{width:min(1140px,90%);margin:auto}
+header,.brand,.head-actions,.print,.start,.row,.switch,.legend,.foot{display:flex;align-items:center}
+header,.row,.foot{justify-content:space-between}
+header{height:81px;border-bottom:1px solid var(--line);font-size:14px}
+.brand{font-size:21px;font-weight:720;letter-spacing:-.7px;gap:11px;color:inherit;text-decoration:none}
+.brand svg{width:37px}.brand:hover{text-decoration:none}
+.brand span{font-size:14px;letter-spacing:0;font-weight:450;margin-left:10px;border-left:1px solid #b8c8bc;padding-left:21px;color:var(--muted)}
+.head-actions{gap:26px}
+.mono,.num,.meta,.source a,.mark,.foot{font:500 12px/1.55 var(--mono);letter-spacing:.04em}
+.meta,.num,.mark{text-transform:uppercase;letter-spacing:.11em}
+.print{gap:8px;font-weight:550}
+.print svg{width:17px}
+.js-only{display:none}
+.js .print{display:flex}
+.hero{display:grid;grid-template-columns:1fr 1.03fr;gap:6%;padding:54px 0 56px;align-items:center}
+.meta,.num{color:var(--green);font-weight:650}
+.meta{display:flex;align-items:center;gap:11px}
+.meta:before{content:"";height:2px;width:28px;background:#1f8468}
+h1,h2{font-family:var(--serif);font-weight:400;line-height:1.04;letter-spacing:-.044em}
+h1{font-size:clamp(54px,6.15vw,86px);margin:24px 0}
+h1 i{color:var(--green);white-space:nowrap}
+.lead{font-size:clamp(18px,1.52vw,22px);line-height:1.52;max-width:45ch;color:#37534b;letter-spacing:-.01em}
+.start{gap:26px;margin-top:30px;font-size:15px;font-weight:600;flex-wrap:wrap}
+.start a{text-decoration:none;display:inline-flex;align-items:center;gap:12px}
+.start a:first-child{padding:12px 21px;background:var(--green);border-radius:100px;color:white}
+.start a:first-child:hover{background:#034936}
+.start a:last-child:hover{text-decoration:underline}
+.start span{font-size:20px;line-height:1}
+.camera{position:relative;background:#102e2a;color:#ecfff6;border-radius:20px;overflow:hidden;isolation:isolate}
+.camera .switch{margin:0 6% 3%;background:#092521;padding:4px;border-radius:11px}
+.switch{gap:5px}
+.switch button{flex:1;padding:9px 5px;line-height:1.3;font-size:14px;font-weight:600;border-radius:8px}
+.switch button:hover{background:#ffffff1a}
+.camera button[aria-pressed=true]{color:#102f25;background:var(--mint)}
+.camera figcaption{font-size:14px;text-align:center;padding:0 7% 4.5%;color:#e1eee8;line-height:1.45;min-height:4.5em}
+.camera svg text{font-family:var(--mono)}
+.camera[data-view=paper] .on-paper,.camera[data-view=ink] .on-ink,.camera[data-view=total] .on-total{display:block}
+.layer{display:none}
+.main{border-top:1px solid var(--line);display:grid;grid-template-columns:23% minmax(0,1fr);gap:8%;padding:58px 0 100px}
+nav{position:sticky;top:36px;align-self:start}
+nav .meta{margin:0 0 18px;font-size:11px}
+nav a{font-size:15px;line-height:1.35;display:flex;align-items:baseline;color:var(--muted);gap:14px;text-decoration:none;padding:11px 0;border-bottom:1px solid var(--line)}
+nav a:hover,nav a[aria-current]{color:var(--green);text-decoration:none;font-weight:650}
+nav a b{font:12px var(--mono);color:#55756a}
+nav a[aria-current] b{color:var(--green);font-weight:700}
+article{min-width:0;max-width:740px}
+article section+section{padding-top:48px;margin-top:48px;border-top:1px solid var(--line)}
+h2{font-size:clamp(36px,3.55vw,52px);line-height:1.1;margin:12px 0 21px}
+h3{font-size:22px;letter-spacing:-.025em;margin:28px 0 9px;line-height:1.3}
+h3+p{margin-top:8px}
+article p{max-width:68ch}
+article p,li{color:#243c37}
+strong{font-weight:650;color:var(--ink)}
+aside,.lab,.time{margin-top:24px;border-radius:16px}
+aside{background:var(--pale);padding:21px 25px;font-size:16px;line-height:1.55;color:#164e3c}
+aside b{color:var(--green)}
+details{margin-top:21px;padding:0;border-left:2px solid #acc6b4;font-size:16px}
+summary{cursor:pointer;color:var(--green);font-weight:600;list-style:none;padding-left:18px;display:flex;align-items:baseline;gap:12px}
+summary::-webkit-details-marker{display:none}
+summary:before{content:"+";font:20px var(--mono)}
+details[open] summary:before{content:"−"}
+details p{margin:10px 0 0;padding-left:18px}
+.source{display:flex;flex-wrap:wrap;gap:8px;margin-top:23px}
+.source a{color:var(--muted);padding:3px 8px;border:1px solid var(--line);border-radius:6px;letter-spacing:0;text-decoration:none}
+.source a:after{content:" ↗";color:var(--green)}
+.source a:hover{background:white;border-color:#76a992}
+.rules{display:grid;grid-template-columns:1fr 1fr;gap:26px;margin:27px 0}
+.rules div{border-top:2px solid var(--green);padding:13px 0 0}
+.rules dt{font:36px/1.2 var(--serif);letter-spacing:-.035em;color:var(--green)}
+.rules dd,figcaption,.note,.legend{color:var(--muted);font-size:15px;line-height:1.5}
+.rules dd{margin-top:7px}
+.lab,.time{border:1px solid var(--line);background:#fff;padding:24px 27px}
+.lab label,.time .row strong{font-size:16px;font-weight:650}
+.lab .demo{background:#dfedf2;position:relative;margin:16px 0;border-radius:9px;overflow:hidden}
+.lab svg{max-height:166px}
+.controls{margin:6px 0;display:grid;grid-template-columns:auto 1fr auto;gap:16px;align-items:center;font-size:14px;color:var(--muted)}
+input[type=range]{width:100%;margin:0;accent-color:var(--green);cursor:pointer;height:40px}
+.lab output{font:550 14px var(--mono);color:var(--green)}
+.lab figcaption,.time figcaption{padding-top:11px}
+.steps{padding-left:0;list-style:none;counter-reset:s}
+.steps li{border-top:1px solid var(--line);padding:15px 0 15px 47px;position:relative;font-size:17px}
+.steps li:before{counter-increment:s;content:counter(s);position:absolute;left:2px;top:16px;font:14px/26px var(--mono);color:var(--green);width:26px;text-align:center;background:var(--pale);border-radius:50%}
+code{font: .89em var(--mono);overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse;font-size:16px;line-height:1.4;margin-top:18px;font-variant-numeric:tabular-nums}
+th,td{text-align:right;border-bottom:1px solid var(--line);padding:13px 7px}
+th:first-child,td:first-child{text-align:left;padding-left:0}
+th:last-child,td:last-child{padding-right:0}
+thead th{font-weight:500;color:var(--muted);font-size:14px;vertical-align:bottom}
+tfoot th,tfoot td{color:var(--green);font-weight:650;border:0}
+.time .switch{background:#eef3ed;padding:4px;border-radius:10px}
+.time button[aria-pressed=true]{background:var(--green);color:white}
+.time button:hover{color:var(--green);background:#d7e5d7}
+.time .row{margin-top:21px}
+#duration{font:28px/1.1 var(--serif);letter-spacing:-.02em;color:var(--green)}
+.bar{display:flex;overflow:hidden;border-radius:5px;gap:2px;margin:14px 0 18px;height:24px}
+.legend{display:grid;grid-template-columns:1fr 1fr;gap:9px 30px}
+.legend div{display:grid;grid-template-columns:10px 1fr auto;align-items:center;gap:9px}
+.legend i{height:10px;width:10px;border-radius:2px}
+.legend b{font:500 13px var(--mono);color:var(--ink)}
+.foot{border-top:1px solid var(--line);padding:25px 0 36px;color:var(--muted);gap:20px}
+@media(max-width:980px){
+  .hero{gap:4%}.main{grid-template-columns:24% minmax(0,1fr);gap:6%}
+  h1{font-size:clamp(46px,6.4vw,62px)}.start{gap:16px}
+  nav a{font-size:14px;gap:8px}.legend{gap:9px 14px;font-size:14px}
+  .lab,.time{padding:20px}
+}
+@media(max-width:800px){
+  body{font-size:17px}.wrap{max-width:660px}
+  .hero,.main{display:block}.hero{padding:38px 0}.camera{margin:32px auto 0;max-width:540px}
+  h1{font-size:clamp(48px,9vw,67px);margin:16px 0}.lead{max-width:none}.start{margin-top:24px}
+  .main{padding:32px 0 66px}nav{position:static;display:grid;grid-template-columns:1fr 1fr;column-gap:5%;margin-bottom:46px}
+  nav .meta{grid-column:span 2;margin-bottom:8px}article section+section{margin-top:38px;padding-top:38px}
+  header{height:66px}.brand span{display:none}.head-actions{gap:18px}
+  .num,.meta{font-size:11px}
+}
+@media(max-width:530px){
+  .brand{font-size:19px;gap:8px}.brand svg{width:32px}
+  .head-actions .mono{font-size:11px}.print span{display:none}.print{padding:6px}
+  .start{font-size:14px;gap:18px}.start a:first-child{padding:11px 16px}
+  nav a{font-size:13px}.rules{gap:16px}.rules dt{font-size:31px}.rules dd{font-size:14px}
+  aside,.lab,.time{padding:16px}.camera figcaption{font-size:13px}
+  .legend{grid-template-columns:1fr}.lab label{font-size:14px}
+  .controls{gap:9px;font-size:13px}.lab output{font-size:12px}
+  table{font-size:14px}thead th{font-size:12px}th,td{padding:11px 4px}
+  .switch button{font-size:13px}.steps li{padding-left:39px}
+  #duration{font-size:24px}.time .row strong{font-size:14px}
+  .foot{font-size:11px}.foot a{white-space:nowrap}
+}
+@media print{
+  @page{margin:17mm}
+  body{background:white;font:11pt/1.45 Georgia,serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .wrap{width:100%}header{height:44px}.main{display:block;padding:18px 0 0}
+  .js .print,.start,nav,.foot,.switch,.controls,.source,.interactive-hint{display:none}
+  .hero{display:grid;grid-template-columns:1fr 42%;padding:20px 0;gap:5%}
+  h1{font-size:30pt}.lead{font-size:11pt}.camera{margin:0}.camera figcaption{font-size:9pt}
+  h2{font-size:23pt}h3{font-size:15pt}h2,h3,.num,summary{break-after:avoid}
+  article section+section{margin-top:21px;padding-top:20px}
+  details,.rules,figure,table,aside,li{break-inside:avoid}
+  details,article .note,aside,.steps li,table,.legend,figcaption,.rules dd{font-size:10pt}
+  .legend{grid-template-columns:1fr 1fr}
+  summary:before{display:none}
+}
+</style>
+<noscript><style>.switch,.controls,.interactive-hint,.time{display:none}</style></noscript>
+</head>
+<body id="top">
+<div class="wrap">
+<header>
+  <a class="brand" href="#top">
+    <svg viewBox="0 0 40 40" aria-hidden="true">
+      <rect width="40" height="40" rx="12" fill="#00644d"/>
+      <path d="M12 9h16v23l-4-3-4 3-4-3-4 3z" fill="#d2ffce"/>
+      <path d="M16 15h8m-8 5h8m-8 5h4" stroke="#00644d" stroke-width="2" stroke-linecap="round"/>
+    </svg>
+    Чеки <span>Как это работает</span>
+  </a>
+  <div class="head-actions">
+    <span class="mono">Android · 0.15.0</span>
+    <button class="print js-only" id="print" aria-label="Распечатать статью">
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 7V2h10v5M5 14H2V7h16v7h-3M5 11h10v7H5z"/></svg>
+      <span>Распечатать</span>
+    </button>
+  </div>
+</header>
+<main>
+<div class="hero">
+  <div>
+    <div class="meta">Автосъёмка на штативе</div>
+    <h1>Как камера<br><i>снимает чек</i></h1>
+    <p class="lead">Почему телефон выбирает для фокуса мелкие буквы, делает два снимка и иногда просит подождать, хотя бумага уже лежит ровно?</p>
+    <div class="start">
+      <a href="#paper">Читать <span aria-hidden="true">↓</span></a>
+      <a href="#speed">Замеры времени <span aria-hidden="true">↘</span></a>
+    </div>
+  </div>
+  <figure id="viewfinder" class="camera" data-view="paper">
+    <svg viewBox="0 0 540 354" role="img" aria-labelledby="picture-title picture-desc">
+      <title id="picture-title">Три проверки на одном вымышленном чеке</title>
+      <desc id="picture-desc">Голубоватый лист целиком помещается в кадре. Камера выделяет его края, выбирает участок печати и после съёмки проверяет итоговую сумму.</desc>
+      <defs>
+        <pattern id="grid" width="21" height="21" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r=".9" fill="#699781" opacity=".47"/></pattern>
+        <pattern id="barcode" width="17" height="17" patternUnits="userSpaceOnUse"><path d="M1 0v17M6 0v17M9 0v17M15 0v17" stroke="#1b3741" stroke-width="1.5"/><path d="M3 0v17M12 0v17" stroke="#1b3741" stroke-width="2.5"/></pattern>
+        <linearGradient id="blue" x1="0" x2="1" y1=".5" y2=".6">
+          <stop stop-color="#b0ccdb"/><stop offset=".18" stop-color="#d0e7f2"/><stop offset=".66" stop-color="#e0f0f7"/><stop offset="1" stop-color="#bedce9"/>
+        </linearGradient>
+        <radialGradient id="glow"><stop stop-color="#336256"/><stop offset="1" stop-color="#102e2a"/></radialGradient>
+        <filter id="shadow" filterUnits="userSpaceOnUse" x="125" y="-10" width="320" height="390">
+          <feDropShadow dx="5" dy="13" stdDeviation="10" flood-opacity=".5"/>
+        </filter>
+      </defs>
+      <path fill="url(#glow)" d="M0 0h540v354H0z"/>
+      <path fill="url(#grid)" d="M0 0h540v354H0z"/>
+      <path d="M30 74V54h20m440 0h20v20M30 282v20h20m440 0h20v-20" stroke="#79a894" stroke-width="1.8" fill="none"/>
+      <g font-size="12" letter-spacing="1.2" fill="#c6e8d7">
+        <circle cx="35" cy="29" r="4" fill="#aaffb8"/>
+        <text x="49" y="33">СХЕМА</text><text x="510" y="33" text-anchor="end" id="step-number">01 / 03</text>
+      </g>
+      <g transform="rotate(-7 270 177)">
+        <path d="M181 40l5 -3 5 3l5 -3 5 3l5 -3 5 3l5 -3 5 3l5 -3 5 3l5 -3 5 3l5 -3 5 3l5 -3 5 3l5 -3 5 3l5 -3 5 3l5 -3 5 3l5 -3 5 3l5 -3 5 3l5 -3 5 3l5 -3 5 3l5 -3 5 3l5 -3 5 3l5 -3 5 3v273l-5 3 -5 -3l-5 3 -5 -3l-5 3 -5 -3l-5 3 -5 -3l-5 3 -5 -3l-5 3 -5 -3l-5 3 -5 -3l-5 3 -5 -3l-5 3 -5 -3l-5 3 -5 -3l-5 3 -5 -3l-5 3 -5 -3l-5 3 -5 -3l-5 3 -5 -3l-5 3 -5 -3l-5 3 -5 -3l-5 3 -5 -3l-5 3 -5 -3z" fill="url(#blue)" filter="url(#shadow)"/>
+        <g fill="#203843" font-size="13">
+          <text x="271" y="67" font-weight="700" font-size="16" text-anchor="middle" letter-spacing="1">ЛАВКА № 7</text>
+          <text x="197" y="88" font-size="11.5">16.12.26</text><text x="345" y="88" font-size="11.5" text-anchor="end">17:20</text>
+          <path d="M197 99h148m-148 101h148m-148 35h148" stroke="#536f76" stroke-dasharray="4 3"/>
+          <text x="197" y="120">Хлеб</text><text x="345" y="120" text-anchor="end">2,50</text>
+          <text x="197" y="142">Молоко</text><text x="345" y="142" text-anchor="end">1,90</text>
+          <text x="197" y="164">Яблоки</text><text x="345" y="164" text-anchor="end">3,40</text>
+          <text x="197" y="186">Кофе</text><text x="345" y="186" text-anchor="end">6,00</text>
+          <g font-size="16" font-weight="700"><text x="197" y="224">ИТОГО</text><text x="345" y="224" text-anchor="end">13,80</text></g>
+          <path d="M213 248h116v26H213z" fill="url(#barcode)"/>
+          <text x="271" y="292" text-anchor="middle" font-size="10" letter-spacing="1.5">000 271 093</text>
+        </g>
+        <g class="layer on-paper" stroke="#acffbf" fill="none">
+          <rect x="177" y="34" width="188" height="286" stroke-dasharray="5 4"/>
+          <path d="M177 55V34h21m146 0h21v21m0 244v21h-21m-146 0h-21v-21" stroke-width="3"/>
+        </g>
+        <g class="layer on-ink">
+          <g fill="#016e53"><circle cx="198" cy="132" r="2"/><circle cx="223" cy="140" r="2"/><circle cx="228" cy="156" r="2"/><circle cx="235" cy="134" r="2"/><circle cx="216" cy="157" r="2"/></g>
+          <path d="M191 137v-12h13m32 0h14v12m0 20v13h-14m-32 0h-13v-13" fill="none" stroke="#00604b" stroke-width="3"/>
+        </g>
+        <g class="layer on-total">
+          <rect x="289" y="204" width="62" height="26" fill="#ffb57d" fill-opacity=".26" stroke="#b8461a" stroke-width="2" rx="3"/>
+          <rect x="193" y="204" width="55" height="26" fill="none" stroke="#00604b" stroke-dasharray="3 2" rx="3"/>
+        </g>
+      </g>
+      <g fill="#acffbf" font-size="14">
+        <g class="layer on-paper">
+          <path d="M172 133l-32-37H54m317 115 30 37h83" stroke="currentColor" fill="none"/>
+          <circle cx="172" cy="133" r="3.5"/><circle cx="371" cy="211" r="3.5"/>
+          <text x="54" y="87">Контур</text><text x="482" y="239" text-anchor="end">Поле</text>
+        </g>
+        <g class="layer on-ink">
+          <path d="M187 141l-41-34H48" stroke="currentColor" fill="none"/>
+          <text x="48" y="98">Штрихи</text>
+          <path d="M405 117h73m-73 7h47" stroke="currentColor" stroke-width="2"/>
+          <text x="405" y="104">AF</text>
+        </g>
+        <g class="layer on-total" fill="#ffcb9c">
+          <path d="M356 207l50-45h87" fill="none" stroke="currentColor"/>
+          <text x="491" y="152" text-anchor="end">13,80</text>
+        </g>
+      </g>
+    </svg>
+    <div class="switch" role="group" aria-label="Что выделить на схеме">
+      <button data-layer="paper" aria-pressed="true">Контур</button>
+      <button data-layer="ink" aria-pressed="false">Фокус</button>
+      <button data-layer="total" aria-pressed="false">Сумма</button>
+    </div>
+    <figcaption id="caption" aria-live="polite">По полоске стола вокруг чека камера оценивает фон и ищет границу бумаги.</figcaption>
+  </figure>
+</div>
+<div class="main">
+<nav aria-label="Оглавление">
+  <div class="meta">В этой статье</div>
+  <a href="#paper"><b>01</b>Поиск бумаги</a>
+  <a href="#motion"><b>02</b>Движение</a>
+  <a href="#focus"><b>03</b>Фокус и свет</a>
+  <a href="#pair"><b>04</b>Два снимка</a>
+  <a href="#sharpness"><b>05</b>Резкость цифр</a>
+  <a href="#saving"><b>06</b>Текст и PDF</a>
+  <a href="#speed"><b>07</b>Время съёмки</a>
+  <a href="#practice"><b>08</b>На практике</a>
+</nav>
+<article>
+<section id="paper">
+  <div class="num">01 &nbsp; / &nbsp; Предпросмотр</div>
+  <h2>Как найти голубой чек на столе</h2>
+  <p>Представьте, что вы положили чек под телефон и ещё придерживаете угол пальцем. В этот момент приложение уже ищет бумагу. Для начала ему хватает одного числа для каждого пикселя — его яркости от 0 до 255.</p>
+  <p>Камера передаёт поток кадров. Приложение берёт из него яркость и уменьшает картинку до 640 пикселей по длинной стороне или меньше. По узкой полоске вдоль краёв кадра оно оценивает, насколько светлый стол. Затем ищет более светлую область со строками тёмных штрихов. <strong>Поэтому голубоватая бумага тоже подходит.</strong></p>
+  <dl class="rules">
+    <div><dt>145 мс</dt><dd>Минимальный интервал между проверками пустого стола или уже снятого чека.</dd></div>
+    <div><dt>60 мс</dt><dd>Минимальный интервал, когда появился новый лист, идёт фокусировка или замер света.</dd></div>
+  </dl>
+  <p>А если на лист упала тень? Она может разделить одну светлую область на две. Тогда OpenCV пробует найти границы по локальным перепадам яркости и собрать их в четырёхугольник. Внутри него всё ещё нужны признаки печати.</p>
+  <details>
+    <summary>Если край не виден, снимок пропадёт?</summary>
+    <p>Когда детектор видит явный срез бумаги, обычный авторежим ждёт. Это помогает сохранить правую колонку цен. Если уверенной границы нет, но видны строки, возможна проверка всего кадра. В таком PDF может остаться часть стола.</p>
+    <p>Запасной поиск контура сглаживает шум, выделяет границы методом Кэнни и соединяет короткие разрывы. Вдоль всех четырёх сторон он сравнивает яркость внутри и снаружи. Бумага должна быть светлее фона. При двух убедительных контурах этот способ не выбирает один из них наугад.</p>
+  </details>
+  <div class="source" aria-label="Исходный код на GitHub"><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/ReceiptAnalyzer.kt">ReceiptAnalyzer.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/ReceiptDetector.kt">ReceiptDetector.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/PaperContour.kt">PaperContour.kt</a></div>
+</section>
+
+<section id="motion">
+  <div class="num">02 &nbsp; / &nbsp; Неподвижность</div>
+  <h2>Рука ушла. Бумага ещё скользит</h2>
+  <p>Два кадра могут выглядеть почти одинаково, даже когда чек медленно едет по столу. Поэтому приложение сравнивает положение краёв и следит за маленькими деталями внутри листа. Угол буквы «М» удобно узнать в следующем кадре. На чистом поле таких ориентиров почти нет.</p>
+  <p>OpenCV выбирает до 64 характерных точек. Метод Лукаса — Канаде ищет для каждой похожий участок в следующем кадре. Такое отслеживание движения называется <strong>оптическим потоком</strong>.</p>
+  <aside><b>Пример.</b> Из 40 надёжно отслеженных точек минимум 30 должны остаться в пределах 1,5 пикселя от прежней позиции. Этот порог относится к уменьшенному кадру предпросмотра. Даже если проверка пройдена, камере ещё нужно убедиться в стабильности фокуса и света.</aside>
+  <h3>Почему смена фокуса похожа на движение</h3>
+  <p>При наведении объектива тонкие линии ненадолго расплываются. Если контур стоит на месте и крупные блоки текста совпадают, приложение даёт текущей попытке фокусировки до 260 мс на восстановление. Так оно избегает лишней команды объективу. Отсчёт неподвижности при этом начинается заново.</p>
+  <details>
+    <summary>Сколько кадров достаточно для спуска?</summary>
+    <p>Решение зависит от времени и частоты проверок. Обычно нужны 450 мс спокойной картинки. На штативе достаточно 300 мс при повторном использовании фокуса, свежем подтверждении блокировки и интервалах до 150 мс. Перерыв дольше 400 мс сбрасывает накопленную стабильность.</p>
+    <p>Если для оптического потока осталось меньше восьми надёжных соответствий или меньше половины исходных точек, приложение сравнивает контраст соседних пикселей вдоль штрихов.</p>
+  </details>
+  <div class="source" aria-label="Исходный код на GitHub"><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/ReceiptMotion.kt">ReceiptMotion.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/StabilityWindow.kt">StabilityWindow.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/AutoShutter.kt">AutoShutter.kt</a></div>
+</section>
+
+<section id="focus">
+  <div class="num">03 &nbsp; / &nbsp; Управление камерой</div>
+  <h2>Почему фокус попадает на буквы</h2>
+  <p>На чеке часто есть пустая полоса между названиями товаров и ценами. Если навести объектив в геометрический центр, он может попасть как раз в этот пробел. Приложение делит внутреннюю часть листа на небольшие участки и ищет контрастные линии сразу в двух направлениях. У букв есть и вертикальные, и горизонтальные штрихи. У штрихкода преобладает одно направление.</p>
+  <p>Выбранная точка передаётся в CameraX. Пока объектив наводится, приложение уже измеряет свет. Эти две операции идут параллельно.</p>
+  <h3>Первый чек задаёт ориентир</h3>
+  <p>После успешной фокусировки приложение оценивает детализацию текста в двух направлениях, размеры и положение листа, его яркость и доступные данные объектива. Оно начинает доверять этому образцу после успешного сохранения PDF.</p>
+  <p>Когда вы подкладываете другой чек, камера проверяет, можно ли оставить фокус на прежнем расстоянии. Если детализация заметно упала или линза сместилась за допустимые пределы, фокусировка повторяется. Каждый следующий лист сверяется с исходным образцом. Так постепенное ухудшение резкости не становится новой нормой.</p>
+  <details>
+    <summary>Что происходит, если камера долго не отвечает?</summary>
+    <p>После нового цикла наведения приложение может принять два разных свежих результата с зафиксированным фокусом и чёткими штрихами. Подвижная линза или свежий отказ блокировки препятствуют спуску по этому пути.</p>
+    <p>Без достаточного подтверждения попытка обычно длится до 1,8 с. Если штрихи уже чёткие и положение листа стабильно, повторная попытка возможна через 1,2 с. После неудачи на второй точке управление возвращается штатному автофокусу. Прежде чем перейти к проверке света, приложение ждёт минимум 600 мс.</p>
+    <p>Если камера не сообщает достаточно данных о состоянии объектива, ранее подтверждённый фокус можно использовать до 9 секунд с момента начала наведения. Когда данные доступны, дополнительно учитываются расстояние и движение линзы.</p>
+  </details>
+  <h3>Почему яркость меняется между листами</h3>
+  <p>При замене чека камера видит тёмный стол и может начать осветлять кадр. Когда возвращается светлая бумага, цифры на мгновение бледнеют. Поэтому в авторежиме приложение включает постоянный фонарик, если он доступен, и старается удержать удачную экспозицию. Если камера позволяет, оно также фиксирует баланс белого, от которого зависит оттенок бумаги.</p>
+  <ol class="steps">
+    <li><strong>Измерить свет на бумаге.</strong> Приложение берёт яркость ближе к светлому краю распределения пикселей. Так тёмные буквы меньше влияют на результат.</li>
+    <li><strong>Дождаться стабильности.</strong> Разброс последних трёх значений должен быть не больше 8 из 255. Если свет успел стабилизироваться при наведении, после него нужны ещё два свежих замера. В остальных случаях нужны три.</li>
+    <li><strong>Удерживать настройку, пока она подходит.</strong> Если яркость бумаги изменилась более чем на 16 уровней, появились сильные засветки или видимый лист долго не читается, приложение возобновляет автоматическую настройку.</li>
+  </ol>
+  <aside><b>Фонарик и экспозиция управляются отдельно.</b> Светодиод может гореть постоянно, даже когда камера меняет яркость снимка. Если блокировка экспозиции недоступна или её подтверждение задержалось на 400 мс, съёмка продолжается с обычной автоматикой. Пауза или смена подсветки сбрасывает фиксацию.</aside>
+  <div class="source" aria-label="Исходный код на GitHub"><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/FocusTarget.kt">FocusTarget.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/TripodFocus.kt">TripodFocus.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/LensMonitor.kt">LensMonitor.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/ExposureWindow.kt">ExposureWindow.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/FixedLight.kt">FixedLight.kt</a></div>
+</section>
+
+<section id="pair">
+  <div class="num">04 &nbsp; / &nbsp; Спуск</div>
+  <h2>Два снимка, одна страница</h2>
+  <p>Даже на штативе край бумаги может дрогнуть именно в момент экспозиции. В обычном авторежиме CameraX последовательно запрашивает два снимка с приоритетом качества. Пока камера делает второй, приложение уже обрабатывает первый.</p>
+  <p>Для каждого кадра оно уточняет углы листа. Если форма надёжна, четыре угла переводятся в координаты большого изображения. Преобразование перспективы распрямляет трапецию в прямоугольник за один проход по исходному снимку.</p>
+  <table aria-label="Максимальные размеры рабочих изображений">
+    <thead><tr><th scope="col">Для чего нужна копия</th><th scope="col">Длинная сторона</th></tr></thead>
+    <tbody>
+      <tr><td>Поиск листа и движения</td><td>до 640 пикс.</td></tr>
+      <tr><td>Углы, общая резкость и блики</td><td>до 1 200 пикс.</td></tr>
+      <tr><td>Зоны текста и распознавание</td><td>до 1 700 пикс.</td></tr>
+      <tr><td>Исходник для выравнивания с OpenCV</td><td>до 4 096 пикс.</td></tr>
+    </tbody>
+  </table>
+  <p class="note">Реальное разрешение зависит от камеры, пропорций листа и доступной памяти. После обрезки изображение может быть меньше.</p>
+  <p>При выборе кадра важнее всего пройти проверки качества. Если подходят оба, побеждает кадр с более высоким баллом резкости текста. При равных баллах остаётся первый. Если пригоден только один, приложение работает с ним. Если оба провалили проверку, камера попробует снять чек ещё раз.</p>
+  <div class="source" aria-label="Исходный код на GitHub"><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/PhotoBurst.kt">PhotoBurst.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/ShotPipeline.kt">ShotPipeline.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/AutoProcessing.kt">AutoProcessing.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/Perspective.kt">Perspective.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/BestShot.kt">BestShot.kt</a></div>
+</section>
+<section id="sharpness">
+  <div class="num">05 &nbsp; / &nbsp; Проверка качества</div>
+  <h2>Как измерить резкость одной цифры</h2>
+  <p>Посмотрите на край единицы в сумме «13,80». На резкой фотографии яркость быстро меняется от тёмной краски до светлой бумаги. На размытой между ними появляется широкая серая полоса. Приложение сравнивает перепады на коротком и длинном отрезках вокруг одного края.</p>
+  <figure class="lab">
+    <div class="row"><label for="blur">Размытие штриха</label><output id="result" for="blur">Резкий край</output></div>
+    <div class="demo">
+      <svg viewBox="0 0 620 174" role="img" aria-label="Итог чека и график перехода от тёмных чернил к светлой бумаге">
+        <defs><filter id="soft" x="-30%" y="-70%" width="160%" height="240%"><feGaussianBlur id="sigma" stdDeviation="0.5"/></filter></defs>
+        <g fill="#203443" text-anchor="middle" filter="url(#soft)" font-family="monospace">
+          <text x="146" y="58" font-size="22" letter-spacing="3">ИТОГО</text>
+          <text x="146" y="121" font-weight="bold" font-size="62">13,80</text>
+        </g>
+        <path d="M288 20v134" stroke="#a9c5cd"/>
+        <g stroke="#b3cdd5" stroke-dasharray="4 3"><path d="M324 43h258m-258 44h258m-258 44h258M453 28v118"/></g>
+        <g fill="#34576a" font-size="17"><text x="330" y="157">Чернила</text><text x="581" y="30" text-anchor="end">Бумага</text></g>
+        <path id="profile" d="M325 131H441L465 43H581" fill="none" stroke="#00644d" stroke-width="4" stroke-linecap="round"/>
+        <circle id="left-sample" cx="421" cy="131" r="6" fill="#00644d"/><circle id="right-sample" cx="485" cy="43" r="6" fill="#00644d"/>
+      </svg>
+    </div>
+    <div class="controls"><span>Чётко</span><input id="blur" type="range" min="0" max="100" value="15" aria-describedby="blur-help"><span>Размыто</span></div>
+    <figcaption id="blur-help"><span class="interactive-hint">Подвигайте ползунок. </span>Точки показывают яркость на расстоянии двух пикселей друг от друга. Чем ближе они по высоте, тем слабее край. Это учебная модель одного штриха.</figcaption>
+  </figure>
+  <details>
+    <summary>Какой порог используется в приложении?</summary>
+    <p>В базовой проверке край считается резким, если короткий перепад составляет хотя бы 42 уровня яркости и не меньше 70% перепада на расстоянии шести пикселей. Алгоритм дополнительно сглаживает шум по соседней строке или столбцу. Ползунок показывает этот принцип на идеализированном переходе яркости. Решение о целом снимке требует проверки множества краёв.</p>
+  </details>
+  <h3>Почему чёткого заголовка мало</h3>
+  <p>Если бумага изгибается, название магазина может быть резким, а нижняя строка с суммой — размытой. Поэтому OpenCV делит выровненный чек на сетку до 8 × 8 участков и оценивает те, где есть подходящие штрихи. Пустые поля и однонаправленные линии почти ничего не говорят о читаемости цифр.</p>
+  <p>По изменениям яркости вдоль двух осей можно заметить направленный смаз. Дисперсия лапласиана показывает, насколько выражены мелкие детали. Приложение сортирует оценки от слабых к сильным и берёт две отметки — на четверти и на середине этого ряда. Так слабо читаемые участки влияют на выбор кадра даже при очень чётком логотипе.</p>
+  <details>
+    <summary>Когда слабые участки приводят к пересъёмке?</summary>
+    <p>Для направленного смаза нужны минимум три зоны с одной слабой осью, составляющие хотя бы половину оценённых зон. Для расфокусировки нужны минимум две мягкие зоны, составляющие хотя бы четверть. Балл кадра равен среднему из двух значений в отсортированном ряду — нижнего квартиля и медианы.</p>
+    <p>Есть и отдельная проверка бликов. Алгоритм ищет почти белое пятно без чернил, которое прерывает печать со всех четырёх сторон. Белое поле у края чека обычно не проходит это условие.</p>
+  </details>
+  <div class="source" aria-label="Исходный код на GitHub"><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/Sharpness.kt">Sharpness.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/ZoneQuality.kt">ZoneQuality.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/DirectionalEdges.kt">DirectionalEdges.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/Laplacian.kt">Laplacian.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/Glare.kt">Glare.kt</a></div>
+</section>
+
+<section id="saving">
+  <div class="num">06 &nbsp; / &nbsp; Распознавание и хранение</div>
+  <h2>Зачем читать текст, если нужен PDF</h2>
+  <p>Теперь у приложения есть лучший кадр. Локальное распознавание текста, или OCR, помогает ответить на три вопроса.</p>
+  <h3>Похоже ли это на чек?</h3>
+  <p>Google ML Kit ищет строки. Приложение требует как минимум три содержательные строки и проверяет сочетания признаков покупки. Например, две цены и дата дают достаточно признаков. Суммы ищутся отдельно от дат, чтобы запись «16.12» внутри даты не превратилась в цену.</p>
+  <p>Сначала распознаватель получает цветной снимок. Если подходящих признаков мало, OpenCV усиливает контраст по небольшим областям методом CLAHE. Если и это не помогло, оно делает ещё одну копию, подбирая для каждого участка свой порог яркости между краской и бумагой. Эти копии нужны только для чтения. У широких снимков приложение может дополнительно проверить повороты на 90° и 270°.</p>
+  <h3>Различимы ли важные цифры?</h3>
+  <p>По координатам распознанных слов приложение возвращается к исходной яркости фотографии. Оно отдельно проверяет дату, цены, итог и мелкую печать. Даже если слово «ИТОГО» резкое, сильного размытия суммы в той же строке достаточно для пересъёмки. Ещё один повод повторить снимок — признаки размытия в двух разных важных строках.</p>
+  <h3>Это следующий чек?</h3>
+  <p>До съёмки приложение сравнивает границы бумаги и контраст печати с предыдущим кадром. Изменение одной заметной строки может запустить подготовку следующего снимка. После съёмки оно сверяет распознанные цены, слова, дату, минуту и номер с последним сохранённым чеком.</p>
+  <aside><b>Две покупки в одном магазине.</b> В обеих корзинах могут быть одинаковые товары. Если на двух чеках распознаны разные номера или разное время с точностью до минуты, приложение различит их. Если номера не прочитались и чеки почти одинаковы, ненадолго оставьте в кадре пустой стол или нажмите <strong>This is a new receipt</strong>.</aside>
+  <p>Приложение записывает цветное изображение на одну страницу PDF без текстового слоя. Для подходящих изображений sRGB оно сжимает строки пикселей без потерь. При необходимости используется стандартный PDF-механизм Android. Файл появляется в <code>Download/Receipts/</code>, а порядок чеков в серии хранится отдельно в SQLite.</p>
+  <p><strong>Когда менять лист?</strong> Дождитесь зелёного сообщения <strong>Receipt saved as PDF</strong>. Сразу после сохранения камера снова анализирует кадры. Сообщение может оставаться до трёх секунд, пока вы уже подкладываете другой чек.</p>
+  <div class="source" aria-label="Исходный код на GitHub"><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/CriticalLines.kt">CriticalLines.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/ReceiptText.kt">ReceiptText.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/PreviewSample.kt">PreviewSample.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/ReceiptPdf.kt">ReceiptPdf.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/ReceiptStore.kt">ReceiptStore.kt</a></div>
+</section>
+
+<section id="speed">
+  <div class="num">07 &nbsp; / &nbsp; Замеры версии 0.15.0</div>
+  <h2>Куда уходят миллисекунды</h2>
+  <p>В тестовой серии камера сняла четыре голубоватых чека подряд. Варианты А и Б чередовались. У них одинаковый контур, отличаются цена одной позиции, итог и время. Вся серия прошла без касаний. На трёх заменах удалось сохранить фокус.</p>
+  <figure class="time">
+    <div role="group" aria-label="Выберите замер" class="switch">
+      <button aria-pressed="false" data-run="0">1 · А</button>
+      <button aria-pressed="false" data-run="1">2 · Б</button>
+      <button aria-pressed="false" data-run="2">3 · А</button>
+      <button aria-pressed="true" data-run="3">4 · Б</button>
+    </div>
+    <div class="row" aria-live="polite"><strong id="run-kind">Фокус удержан</strong><span id="duration">1 228 мс</span></div>
+    <div class="bar" id="bar" aria-hidden="true"></div>
+    <div class="legend" id="legend"></div>
+    <figcaption id="run-text">Выберите номер чека. Длина каждого цветного отрезка показывает долю времени этапа в выбранном замере.</figcaption>
+  </figure>
+  <table aria-label="Время с момента обнаружения в миллисекундах">
+    <thead><tr><th scope="col">Лист</th><th scope="col">Команда<br>съёмки</th><th scope="col">Первая<br>экспозиция</th><th scope="col">PDF<br>готов</th></tr></thead>
+    <tbody>
+      <tr><td>1 · А</td><td>1 077</td><td>1 338</td><td>2 177</td></tr>
+      <tr><td>2 · Б</td><td>383</td><td>618</td><td>1 223</td></tr>
+      <tr><td>3 · А</td><td>339</td><td>611</td><td>1 178</td></tr>
+      <tr><td>4 · Б</td><td>349</td><td>623</td><td>1 228</td></tr>
+    </tbody>
+    <tfoot><tr><th scope="row">Медиана<br>замен</th><td>349</td><td>618</td><td>1 223</td></tr></tfoot>
+  </table>
+  <p class="note">Все значения в миллисекундах с первого кадра, на котором анализатор заметил новый чек. Открытие камеры и ожидание этого кадра в замеры не входят. Каждый столбец отсчитывается от одного момента. Складывать столбцы между собой не нужно.</p>
+  <p>У четвёртого чека между командой и первой экспозицией прошло 274 мс. Потом ещё 605 мс ушло на завершение съёмки, выбор кадра, распознавание и сохранение. Поэтому щелчок, который вы слышите при готовности PDF, прозвучит заметно позже самого снимка.</p>
+  <aside><b>Условия теста.</b> Это замеры на эмуляторе Android 15 с ARM64. Виртуальная задняя камера не поддерживала фонарик и аппаратную блокировку света. На телефоне влияют оптика, освещение, разрешение и скорость записи. Три замены дают пример работы алгоритма, для оценки конкретного телефона нужна своя серия.</aside>
+  <h3>Как прочитать замеры на телефоне</h3>
+  <p>В камере после сохранения откройте <strong>⋯ → Last auto capture</strong>. Посмотрите на три отметки из таблицы — <strong>Shutter request</strong>, <strong>First exposure at</strong> и <strong>Saved</strong>. Если камера не сообщила начало экспозиции, вместо времени будет <strong>Unavailable</strong>.</p>
+  <details>
+    <summary>Как понять, на каком этапе возникла задержка?</summary>
+    <p><strong>Detection and motion</strong> показывает время до первой попытки наведения. Проверьте, остались ли поля вокруг бумаги. Если велико <strong>Focusing</strong>, посмотрите на число попыток <strong>Focus steps</strong> и на отметку <strong>Focus locked</strong>. Она означает, что использовано прежнее успешное наведение.</p>
+    <p><strong>Light and final checks</strong> включает оставшееся ожидание неподвижности и света. <strong>Light locked</strong> означает принятую фиксацию экспозиции. <strong>Photo pair</strong> включает оба снимка и одновременную обработку первого. <strong>Finish selection</strong> показывает остаток работы по выбору кадра. Затем идут <strong>Read text</strong> и <strong>Save PDF</strong>.</p>
+  </details>
+  <div class="source" aria-label="Исходный код на GitHub"><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/CaptureTimings.kt">CaptureTimings.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/Camera.kt">Camera.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/ReceiptsModel.kt">ReceiptsModel.kt</a></div>
+</section>
+
+<section id="practice">
+  <div class="num">08 &nbsp; / &nbsp; Съёмка на штативе</div>
+  <h2>Как помочь камере</h2>
+  <p>Поставьте телефон параллельно столу. На основной камере 1× оставьте видимую полоску матового фона со всех сторон. Для начала пусть чек занимает около 80–90% высоты кадра. Расправьте загнутый край и уберите руку.</p>
+  <h3>Если посередине белое пятно</h3>
+  <p>Выключите фонарик кнопкой с молнией и попробуйте рассеянный свет с двух сторон. Увеличьте итоговую сумму в сохранённом PDF. Если на бумаге вместо нескольких цифр получился сплошной белый участок, усиление контраста их не восстановит.</p>
+  <h3>Если чек слишком длинный</h3>
+  <p>В меню <strong>⋯ → Long receipt</strong> снимите верх ленты, затем сдвигайте бумагу вверх, оставляя видимой примерно треть прошлого фрагмента. Для совмещения подходит перекрытие от 26 до 46%. В <strong>Review</strong> проверьте, что при склейке ни одна строка не пропала и не повторилась.</p>
+  <h3>Если верх чёткий, а низ расплывается</h3>
+  <p>Сначала проверьте наклон телефона. Для изогнутой бумаги есть экспериментальный <strong>Focus stack</strong>. После одного нажатия камера отдельно наводится на верхнюю и нижнюю части листа. Если кадры совпадают и обе половины выигрывают в резкости от объединения, приложение соединяет их. Иначе оно предложит лучший одиночный снимок.</p>
+  <p>Оба специальных режима рассчитаны на вертикальное положение телефона и требуют проверки перед <strong>Save PDF</strong>. В обычном авторежиме достаточно менять листы после зелёного сигнала.</p>
+  <div class="source" aria-label="Исходный код на GitHub"><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/LongReceipt.kt">LongReceipt.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/ReceiptStitch.kt">ReceiptStitch.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/FocusStack.kt">FocusStack.kt</a><a href="https://github.com/medin-misha/vlad-receipts/blob/8d9501937b90ccfcb63df98a3c0c80f90d5607d8/app/src/main/java/dev/vlad/receipts/SpecialCapture.kt">SpecialCapture.kt</a></div>
+</section>
+</article>
+</div>
+</main>
+<footer class="foot">
+  <span>Чеки 0.15.0 · Иллюстрации условные · Ссылки на код ведут на GitHub</span>
+  <a href="#top">Наверх ↑</a>
+</footer>
+</div>
+<script>
+'use strict'
+document.documentElement.classList.add('js')
+const byId = id => document.getElementById(id)
+const selectAll = selector => [...document.querySelectorAll(selector)]
+
+function setupSwitch(selector, initial, update) {
+  const buttons = selectAll(selector)
+  function activate(button) {
+    buttons.forEach(item => item.setAttribute('aria-pressed', String(item === button)))
+    update(button, buttons.indexOf(button))
+  }
+  buttons.forEach(button => button.addEventListener('click', () => activate(button)))
+  activate(buttons[initial])
+}
+
+const labels = {
+  paper: 'По полоске стола вокруг чека камера оценивает фон и ищет границу бумаги.',
+  ink: 'У букв видны штрихи в двух направлениях. Камере легче навести фокус на такой участок.',
+  total: 'После распознавания приложение отдельно проверяет резкость цифр рядом с «ИТОГО».'
+}
+setupSwitch('[data-layer]', 0, (button, index) => {
+  const layer = button.dataset.layer
+  byId('viewfinder').dataset.view = layer
+  byId('step-number').textContent = '0' + (index + 1) + ' / 03'
+  byId('caption').textContent = labels[layer]
+})
+
+// Идеализированный переход от тёмного к светлому на одномерной шкале яркости.
+function showEdge() {
+  const amount = Number(byId('blur').value) / 100
+  const spread = .24 + amount * 3.1
+  const light = x => Math.round(32 + 192 / (1 + Math.exp(-1.7 * x / spread)))
+  const y = x => 131 - (light(x) - 32) * 88 / 192
+  const short = light(1) - light(-1)
+  const wide = light(3) - light(-3)
+  const sharp = short >= 42 && short * 10 >= wide * 7
+  const color = sharp ? '#00644d' : '#a74524'
+  const state = sharp ? 'Резкий край' : 'Мягкий край'
+  byId('sigma').setAttribute('stdDeviation', amount * 4.5)
+  byId('profile').setAttribute('d', Array.from({length:129}, (_, i) =>
+    (i ? 'L' : 'M') + (325 + i * 2) + ' ' + y((i - 64) / 16).toFixed(2)).join(' '))
+  byId('profile').setAttribute('stroke', color)
+  for (const [id, x] of [['left-sample',-1], ['right-sample',1]]) {
+    byId(id).setAttribute('cy',y(x))
+    byId(id).setAttribute('fill',color)
+  }
+  byId('result').textContent = state
+  byId('result').style.color = color
+  byId('blur').setAttribute('aria-valuetext', byId('blur').value + '%, ' + state)
+}
+byId('blur').addEventListener('input', showEdge)
+showEdge()
+
+// Последовательные интервалы из CaptureTimings. Первая экспозиция входит в интервал пары.
+const phases = ['Поиск и движение','Фокусировка','Свет и стабильность','Два снимка','Завершение выбора','Распознавание','Запись PDF']
+const colors = ['#76b797','#0c584e','#dba644','#497ab1','#9775ae','#cd6b45','#7d8b8b']
+const runs = [
+  [233,701,143,622,195,191,92],
+  [66,83,234,651,83,68,38],
+  [66,69,204,672,81,70,16],
+  [71,72,206,692,75,68,44]
+]
+setupSwitch('[data-run]', 3, (_, index) => {
+  const values = runs[index]
+  const duration = values.reduce((sum, t) => sum + t, 0)
+  byId('run-kind').textContent = index ? 'Фокус удержан' : 'Первое наведение'
+  byId('duration').textContent = Math.floor(duration / 1000) + ' ' + String(duration % 1000).padStart(3,'0') + ' мс'
+  byId('bar').replaceChildren()
+  byId('legend').replaceChildren()
+  values.forEach((value,i) => {
+    const bar = document.createElement('span')
+    const row = document.createElement('div')
+    const dot = document.createElement('i')
+    const ms = document.createElement('b')
+    bar.style.background = dot.style.background = colors[i]
+    bar.style.flex = value
+    ms.textContent = value + ' мс'
+    row.append(dot, phases[i], ms)
+    byId('bar').append(bar)
+    byId('legend').append(row)
+  })
+  byId('run-text').textContent = 'Чек ' + (index + 1) + '. ' + (index
+    ? 'Фокус остался на прежнем расстоянии. Самый долгий этап — съёмка двух кадров.'
+    : 'В первый раз наведение заняло 701 мс. Это дольше, чем съёмка обоих кадров.')
+})
+
+const sections = selectAll('article section')
+const links = selectAll('nav a')
+function markSection() {
+  const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 3
+  const current = atBottom ? sections.length - 1 :
+    sections.filter(section => section.getBoundingClientRect().top <= 110).length - 1
+  links.forEach((link,i) => {
+    if (i === current) link.setAttribute('aria-current', 'location')
+    else link.removeAttribute('aria-current')
+  })
+}
+window.addEventListener('scroll', markSection, {passive:true})
+markSection()
+
+let collapsed = []
+window.addEventListener('beforeprint', () => {
+  collapsed = selectAll('details:not([open])')
+  collapsed.forEach(detail => detail.open = true)
+})
+window.addEventListener('afterprint', () => collapsed.forEach(detail => detail.open = false))
+byId('print').addEventListener('click', () => window.print())
+</script>
+</body>
+</html>
