@@ -5,9 +5,6 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.RectF
-import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Environment
@@ -21,9 +18,29 @@ import kotlin.math.roundToInt
 
 data class Receipt(val uri: Uri, val name: String, val timestamp: Long, val bytes: Long)
 
+/** Raster dimensions for the viewer. PDF page dimensions are in points. */
+internal fun pdfPreviewSize(width: Int, height: Int, heapBytes: Long): Pair<Int, Int> {
+    require(width > 0 && height > 0 && heapBytes > 0)
+    val aspect = minOf(width, height).toDouble() / maxOf(width, height)
+    fun shortSide(longSide: Int) = (longSide * aspect).roundToInt().coerceAtLeast(1)
+
+    // Reserve half the heap for everything besides the three ARGB_8888 pager images.
+    val pixels = heapBytes / 2 / (3 * 4)
+    // Beyond 2:1, aim for 2048 pixels across the paper, up to 8000 along it.
+    var high = (2048 / aspect).roundToInt().coerceIn(4096, 8000)
+    var low = 1
+    while (low < high) {
+        val side = (low + high + 1) / 2
+        if (side * shortSide(side) <= pixels) low = side else high = side - 1
+    }
+    return if (width <= height) shortSide(low) to low else low to shortSide(low)
+}
+
 /** Operations on the app's own shared downloads. Call on an IO dispatcher. */
 class ReceiptStore(private val resolver: ContentResolver) {
-    private val folder = "${Environment.DIRECTORY_DOWNLOADS}/Чеки/"
+    private val folder = "${Environment.DIRECTORY_DOWNLOADS}/Receipts/"
+    // Keep PDFs from versions before 0.12 visible without moving them.
+    private val legacyFolder = "${Environment.DIRECTORY_DOWNLOADS}/Чеки/"
     private val collection = Downloads.EXTERNAL_CONTENT_URI
     private val stamp = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss")
 
@@ -32,10 +49,10 @@ class ReceiptStore(private val resolver: ContentResolver) {
             MediaColumns._ID, MediaColumns.DISPLAY_NAME,
             MediaColumns.DATE_ADDED, MediaColumns.SIZE
         )
-        val where = "${MediaColumns.RELATIVE_PATH} = ? AND ${MediaColumns.MIME_TYPE} = ? " +
+        val where = "${MediaColumns.RELATIVE_PATH} IN (?, ?) AND ${MediaColumns.MIME_TYPE} = ? " +
             "AND ${MediaColumns.IS_PENDING} = 0"
         return checkNotNull(resolver.query(
-            collection, fields, where, arrayOf(folder, "application/pdf"),
+            collection, fields, where, arrayOf(folder, legacyFolder, "application/pdf"),
             "${MediaColumns.DATE_ADDED} DESC, ${MediaColumns._ID} DESC"
         )).use { cursor ->
             buildList {
@@ -49,32 +66,18 @@ class ReceiptStore(private val resolver: ContentResolver) {
         }
     }
 
-    fun save(bitmap: Bitmap, onPublished: (Uri) -> Unit = {}): Uri {
+    fun save(bitmap: Bitmap, automatic: Boolean = false, onPublished: (Uri) -> Unit = {}): Uri {
         val values = ContentValues().apply {
-            put(MediaColumns.DISPLAY_NAME, "Чек_${LocalDateTime.now().format(stamp)}.pdf")
+            put(MediaColumns.DISPLAY_NAME, "Receipt_${LocalDateTime.now().format(stamp)}.pdf")
             put(MediaColumns.MIME_TYPE, "application/pdf")
             put(MediaColumns.RELATIVE_PATH, folder)
             put(MediaColumns.IS_PENDING, 1)
         }
         val uri = checkNotNull(resolver.insert(collection, values))
         try {
-            val document = PdfDocument()
-            try {
-                // Keep the original aspect ratio including tall, narrow receipts.
-                val scale = 900f / max(bitmap.width, bitmap.height)
-                val width = (bitmap.width * scale).roundToInt().coerceAtLeast(1)
-                val height = (bitmap.height * scale).roundToInt().coerceAtLeast(1)
-                val page = document.startPage(PdfDocument.PageInfo.Builder(width, height, 1).create())
-                try {
-                    page.canvas.drawColor(Color.WHITE)
-                    page.canvas.drawBitmap(bitmap, null, RectF(0f, 0f, width.toFloat(), height.toFloat()),
-                        Paint(Paint.FILTER_BITMAP_FLAG))
-                } finally {
-                    document.finishPage(page)
-                }
-                checkNotNull(resolver.openOutputStream(uri)).use { document.writeTo(it) }
-            } finally {
-                document.close()
+            writeReceiptPdf(bitmap, automatic) {
+                // A fallback after a partial encode must truncate the still-pending file.
+                checkNotNull(resolver.openOutputStream(uri, "wt"))
             }
             val ready = ContentValues().apply { put(MediaColumns.IS_PENDING, 0) }
             check(resolver.update(uri, ready, null, null) == 1)
@@ -95,12 +98,8 @@ class ReceiptStore(private val resolver: ContentResolver) {
         descriptor.use {
             PdfRenderer(it).use { renderer ->
                 renderer.openPage(0).use { page ->
-                    val scale = 2400f / max(page.width, page.height)
-                    val bitmap = createBitmap(
-                        (page.width * scale).roundToInt().coerceAtLeast(1),
-                        (page.height * scale).roundToInt().coerceAtLeast(1),
-                        Bitmap.Config.ARGB_8888
-                    )
+                    val (width, height) = pdfPreviewSize(page.width, page.height, Runtime.getRuntime().maxMemory())
+                    val bitmap = createBitmap(width, height, Bitmap.Config.ARGB_8888)
                     bitmap.eraseColor(Color.WHITE)
                     page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                     return bitmap

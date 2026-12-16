@@ -1,6 +1,5 @@
 package dev.vlad.receipts
 
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -19,15 +18,41 @@ class ReceiptDetector {
         private set
     private var clippedSheet = false
 
-    fun preview(gray: IntArray, w: Int, h: Int, shutter: AutoShutter, now: Long): AutoShutter.State {
+    data class Observation(val box: Paper?, val printed: Boolean, val visible: Boolean, val clipped: Boolean = false)
+
+    // The optional contour detector lives in Android. The JVM preview uses find() directly.
+    fun observe(gray: IntArray, w: Int, h: Int,
+                contour: ((IntArray, Int, Int) -> Paper?)? = null): Observation {
         val sheet = find(gray, w, h)
-        val textOnly = sheet == null && !clippedSheet && hasTextCandidate(gray, w, h)
-        return shutter.update(gray, w, sheet != null || textOnly, now, paperVisible)
+        if (sheet != null) return Observation(sheet, true, true)
+        if (min(w, h) < 70) return Observation(null, false, false)
+        if (clippedSheet) return Observation(focusHint, false, paperVisible, true)
+        val alternate = contour?.invoke(gray, w, h)
+        val light = quantile(histogram, gray.size * 95 / 100)
+        if (alternate != null && hasPrint(gray, w, alternate, light)) {
+            return Observation(alternate, true, true)
+        }
+        // A visible but unfocused sheet can trigger metering only, never the shutter.
+        val text = hasTextCandidate(gray, w, h)
+        return Observation(if (text) Paper(0, 0, w, h) else alternate ?: focusHint,
+            text, paperVisible || alternate != null)
     }
+
+    /** The top and bottom may leave the frame when advancing a long receipt. */
+    fun section(gray: IntArray, w: Int, h: Int): Observation {
+        if (min(w, h) < 70) return Observation(null, false, false)
+        histogram.fill(0)
+        for (pixel in gray) histogram[pixel]++
+        val printed = hasTextCandidate(gray, w, h)
+        return Observation(if (printed) Paper(0, 0, w, h) else null, printed, printed)
+    }
+
+    private var focusHint: Paper? = null
 
     fun find(gray: IntArray, w: Int, h: Int): Paper? {
         paperVisible = false
         clippedSheet = false
+        focusHint = null
         require(gray.size == w * h)
         if (min(w, h) < 70) return null
         if (gray.size != mask.size) {
@@ -46,15 +71,21 @@ class ReceiptDetector {
                 rimCount++
             }
         }
-        val background = quantile(rim, rimCount / 2)
+        val median = quantile(rim, rimCount / 2)
+        val dark = quantile(rim, rimCount / 4)
         // A narrow roll can cover less than a tenth of the frame. Use the bright
         // tail in that case, and compare the contrast with variation on the rim.
-        val spread = quantile(rim, rimCount * 3 / 4) - quantile(rim, rimCount / 4)
+        val spread = quantile(rim, rimCount * 3 / 4) - dark
         val minContrast = (spread + 3).coerceAtMost(18)
         val usual = quantile(histogram, gray.size * 9 / 10)
-        val paper = if (usual - background >= minContrast) usual else quantile(histogram, gray.size * 98 / 100)
+        val paper = if (usual - median >= minContrast) usual else quantile(histogram, gray.size * 98 / 100)
+        // A close-up can cover most of the rim, leaving a strip of table on just
+        // one side. Otherwise the median describes the paper and the whole-frame
+        // fallback can mistakenly accept a column of items with all prices cut off.
+        val background = if (paper - median < minContrast && median - dark >= 48) dark else median
         if (paper < 102 || paper - background < minContrast) return null
-        val threshold = (background + paper) / 2
+        // Keep the torch halo on a dark textured mat out of the paper component.
+        val threshold = (background + paper) / 2 + (paper - background - 80).coerceAtLeast(0) / 5
         for (i in gray.indices) mask[i] = if (gray[i] > threshold) 1 else 0
         // A thin printed rule can divide the sheet. Connect short interior gaps only
         // in the component mask; edge fitting and text detection still see the original.
@@ -90,18 +121,20 @@ class ReceiptDetector {
             val box = Paper(left, top, right, bottom)
             val long = max(box.width, box.height)
             val short = min(box.width, box.height)
-            if (long < max(w, h) * .45 || short < 16) continue
-            if (size < gray.size / 10 && long < max(w, h) * .60) continue
+            // A short receipt under a fixed stand may occupy much less than half
+            // of a tall viewfinder. Still require real area and repeated print.
+            val minLength = if (size >= gray.size / 12) .35 else .60
+            if (long < max(w, h) * minLength || short < 16) continue
             // Cropped or blurred paper must not unlock another shot of the same receipt.
             paperVisible = true
             if (size < box.width * box.height * .58) continue
-            if (!hasPrint(gray, w, box, paper)) continue
             if (left < 2 || top < 2 || right > w - 2 || bottom > h - 2) {
                 // A definite cut through the paper differs from an invisible contour.
                 if (paper - background >= 2 * minContrast) clippedSheet = true
                 continue
             }
-            return box
+            focusHint = box
+            if (hasPrint(gray, w, box, paper)) return box
         }
         return null
     }
@@ -177,61 +210,5 @@ class ReceiptDetector {
         }
         return lines[0] >= 4 && bands[0].countOneBits() >= 3 ||
             (1..3).count { lines[it] >= 4 && bands[it].countOneBits() >= 3 } >= 2
-    }
-}
-
-enum class BatchStep { FIRST, CONFIRMING, NEXT }
-
-/** Suppress unchanged preview frames without repeatedly firing the physical shutter. */
-class PreviewSample(gray: IntArray, private val width: Int) {
-    private val values = ByteArray(gray.size / 4) { gray[it * 4].toByte() }
-
-    fun unchanged(gray: IntArray, w: Int): Boolean {
-        if (w != width || gray.size / 4 != values.size) return false
-        var different = 0
-        for (i in values.indices) {
-            if (abs(gray[i * 4] - (values[i].toInt() and 255)) <= 32) continue
-            different++
-            if (different > values.size / 400) return false
-        }
-        return true
-    }
-}
-
-/** The confirmation times out in the model. An empty view is optional. */
-class AutoShutter(private val step: BatchStep = BatchStep.FIRST, private val previous: PreviewSample? = null) {
-    enum class State { SEARCHING, REPOSITION, CAPTURE, WAITING, REMOVED }
-
-    private var started = -1L
-    private var previousTime = 0L
-    var captured: PreviewSample? = null
-        private set
-    private var emptySince = -1L
-
-    fun update(gray: IntArray, width: Int, candidate: Boolean, now: Long, paperVisible: Boolean): State {
-        if (captured != null) return State.WAITING
-        if (step == BatchStep.CONFIRMING || previous != null) {
-            // A single missed detection or a pause in the stream is not a removal.
-            val continuous = now - previousTime in 1..400
-            previousTime = now
-            if (paperVisible || candidate || !continuous) emptySince = -1L
-            if (!paperVisible && !candidate && emptySince < 0) emptySince = now
-            if (emptySince >= 0 && now - emptySince >= 140) return State.REMOVED
-            if (step == BatchStep.CONFIRMING) return State.WAITING
-            if (!candidate) return State.SEARCHING
-            if (previous?.unchanged(gray, width) == true) return State.WAITING
-        }
-        // find() requires a complete sheet and contrasting strokes across multiple
-        // lines. Judge sharpness on the full-resolution corrected shot, not motion.
-        if (candidate) {
-            captured = PreviewSample(gray, width)
-            return State.CAPTURE
-        }
-        if (step == BatchStep.NEXT && !paperVisible) {
-            started = -1L
-            return State.SEARCHING
-        }
-        if (started < 0) started = now
-        return if (now - started >= 2800) State.REPOSITION else State.SEARCHING
     }
 }

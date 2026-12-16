@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -30,23 +31,24 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
-internal val Quality.advice: Pair<String, String> get() = when (this) {
-    Quality.CLEAR -> "Снимок чёткий" to "Проверьте, что видны дата и сумма."
-    Quality.BLURRY -> "Снимок размыт" to "Текст размыт. Добавьте света или коснитесь текста для фокусировки."
-    Quality.DARK -> "Слишком темно" to "Добавьте света или включите фонарик."
-    Quality.BRIGHT -> "Сильный засвет" to "Уберите блики и прямой свет с бумаги."
-    Quality.NO_DETAIL -> "Мало деталей" to "Снимите чек ближе, чтобы были видны буквы и цифры."
-    Quality.TOO_SMALL -> "Маленькое фото" to "Выберите снимок большего размера или снимите чек снова."
+internal val Quality.advice: Pair<Int, Int> get() = when (this) {
+    Quality.CLEAR -> R.string.photo_clear to R.string.photo_clear_hint
+    Quality.BLURRY -> R.string.photo_blurry to R.string.photo_blurry_hint
+    Quality.DARK -> R.string.photo_dark to R.string.photo_dark_hint
+    Quality.BRIGHT -> R.string.photo_bright to R.string.photo_bright_hint
+    Quality.NO_DETAIL -> R.string.photo_detail to R.string.photo_detail_hint
+    Quality.CLIPPED -> R.string.incomplete_sheet to R.string.reposition
+    Quality.TOO_SMALL -> R.string.photo_small to R.string.photo_small_hint
 }
 
 @Composable
 fun Review(model: ReceiptsModel, scan: Scan, choosePhoto: () -> Unit) {
     val retry = if (scan.fromCamera) model::back else choosePhoto
     Column(Modifier.fillMaxSize()) {
-        Header(if (model.replacing != null) "Замена чека" else "Проверка снимка", model::back) {
+        Header(if (model.replacing != null) stringResource(R.string.replace_receipt) else stringResource(R.string.review_photo), model::back) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                RoundAction(Symbol.Rotate, "Повернуть", { model.rotate(scan) })
-                RoundAction(Symbol.Crop, "Обрезать", { model.edit(scan) })
+                RoundAction(Symbol.Rotate, stringResource(R.string.rotate), { model.rotate(scan) })
+                RoundAction(Symbol.Crop, stringResource(R.string.crop), { model.edit(scan) })
             }
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(16.dp, 0.dp, 16.dp, 12.dp)) {
@@ -73,24 +75,24 @@ private fun Verdict(model: ReceiptsModel, scan: Scan, retry: () -> Unit, modifie
     val clear = scan.quality == Quality.CLEAR
     val (label, advice) = scan.quality.advice
     val color = if (clear) Pine else Color(0xFF87400E)
-    val retryLabel = if (scan.fromCamera) "Переснять" else "Выбрать другое фото"
+    val retryLabel = if (scan.fromCamera) stringResource(R.string.retake) else stringResource(R.string.choose_another)
     Column(modifier) {
         Row(Modifier.fillMaxWidth().background(if (clear) Leaf else Color(0xFFFFEBD3),
             RoundedCornerShape(18.dp)).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Glyph(if (clear) Symbol.Check else Symbol.Info, color = color)
             Spacer(Modifier.width(12.dp))
             Column {
-                Text(label, color = color, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                Text(advice, color = color, fontSize = 14.sp, lineHeight = 19.sp)
+                Text(stringResource(label), color = color, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(stringResource(advice), color = color, fontSize = 14.sp, lineHeight = 19.sp)
             }
         }
         Spacer(Modifier.height(14.dp))
         if (clear) {
-            Primary(if (model.replacing != null) "Заменить PDF" else "Сохранить PDF", Symbol.Save) { model.save(scan) }
+            Primary(if (model.replacing != null) stringResource(R.string.replace_pdf) else stringResource(R.string.save_pdf), Symbol.Save) { model.save(scan) }
             Secondary(retryLabel, retry)
         } else {
             Primary(retryLabel, if (scan.fromCamera) Symbol.Scan else Symbol.Photo, retry)
-            Secondary("Обрезать фото", { model.edit(scan) }, Symbol.Crop)
+            Secondary(stringResource(R.string.crop_photo), { model.edit(scan) }, Symbol.Crop)
         }
     }
 }
@@ -117,7 +119,7 @@ private fun ZoomImage(bitmap: Bitmap, modifier: Modifier, expand: () -> Unit) {
                 scale = next
             }
         }) {
-        Image(bitmap.asImageBitmap(), "Чек", Modifier.fillMaxSize().graphicsLayer {
+        Image(bitmap.asImageBitmap(), stringResource(R.string.receipt), Modifier.fillMaxSize().graphicsLayer {
             scaleX = scale
             scaleY = scale
             translationX = offset.x
@@ -132,10 +134,10 @@ fun CropScreen(model: ReceiptsModel, scan: Scan) {
     var first by remember(image) { mutableStateOf(Offset.Zero) }
     var last by remember(image) { mutableStateOf(Offset(1f, 1f)) }
     Column(Modifier.fillMaxSize()) {
-        Header("Обрезка", model::back)
+        Header(stringResource(R.string.crop_photo), model::back)
         Box(Modifier.fillMaxWidth().weight(1f).background(Night), contentAlignment = Alignment.Center) {
             Box(Modifier.padding(24.dp).aspectRatio(image.width.toFloat() / image.height)) {
-                Image(image.asImageBitmap(), "Чек", Modifier.matchParentSize())
+                Image(image.asImageBitmap(), stringResource(R.string.receipt), Modifier.matchParentSize())
                 Canvas(Modifier.matchParentSize().pointerInput(image) {
                     var left = false
                     var top = false
@@ -174,9 +176,9 @@ fun CropScreen(model: ReceiptsModel, scan: Scan) {
             }
         }
         Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
-            Text("Перетащите углы к краям чека", Modifier.fillMaxWidth().padding(bottom = 14.dp),
+            Text(stringResource(R.string.crop_hint), Modifier.fillMaxWidth().padding(bottom = 14.dp),
                 color = Muted, textAlign = TextAlign.Center)
-            Primary("Применить", Symbol.Check) {
+            Primary(stringResource(R.string.apply), Symbol.Check) {
                 val x0 = (first.x * image.width).roundToInt().coerceAtMost(image.width - 1)
                 val y0 = (first.y * image.height).roundToInt().coerceAtMost(image.height - 1)
                 model.crop(scan, Rect(x0, y0,

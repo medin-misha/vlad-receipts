@@ -10,6 +10,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -104,9 +106,12 @@ fun Secondary(label: String, onClick: () -> Unit, symbol: Symbol? = null) {
 fun Header(title: String, onBack: () -> Unit, action: @Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        RoundAction(Symbol.Back, "Назад", onBack)
+        RoundAction(Symbol.Back, stringResource(R.string.back), onBack)
         Text(title, Modifier.weight(1f).padding(horizontal = 14.dp), fontSize = 20.sp,
             fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         action()
     }
 }
+
+@Composable
+internal fun pdfCount(count: Int): String = pluralStringResource(R.plurals.pdf_count, count, count)

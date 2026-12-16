@@ -8,6 +8,8 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.SoundPool
 import android.net.Uri
+import android.os.SystemClock
+import androidx.annotation.StringRes
 import androidx.core.graphics.scale
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -17,9 +19,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.text.TextRecognition
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions
-import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -42,9 +41,11 @@ sealed interface Screen {
 enum class CameraSignal { SUCCESS, FAILURE, DUPLICATE, MANUAL_SAVE }
 
 class ReceiptsModel(application: Application) : AndroidViewModel(application) {
+    private fun text(@StringRes id: Int) = getApplication<Application>().getString(id)
     private val resolver = application.contentResolver
     private val store = ReceiptStore(resolver)
     private val seriesStore = SeriesStore(application, store)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val archive = Dispatchers.IO.limitedParallelism(1)
     private var activeSeries: ReceiptSeries? = null
     private var cameraOrigin: Screen = Screen.Home
@@ -52,14 +53,20 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
         private set
     var series by mutableStateOf<List<ReceiptSeries>>(emptyList())
         private set
-    private val recognizer = lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+    private val recognizer = ReceiptRecognizer(viewModelScope)
     private var refreshJob: Job? = null
     private val preferences = application.getSharedPreferences("camera", Application.MODE_PRIVATE)
     private val audio = application.getSystemService(AudioManager::class.java)
     private var shutterSound: SoundPool? = null
     private var clickId = 0
     private var signalJob: Job? = null
+    private val retry = RetryDelay()
 
+    private val longReceipt = LongReceipt()
+    internal var mode by mutableStateOf(CaptureMode.NORMAL)
+        private set
+    var parts by mutableIntStateOf(0)
+        private set
     var autoPhoto by mutableStateOf(preferences.getBoolean("autoPhoto", false))
         private set
     var signal by mutableStateOf<CameraSignal?>(null)
@@ -71,12 +78,8 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
         private set
     var showingConfirmation by mutableStateOf(false)
         private set
-    val batchStep: BatchStep
-        get() = when {
-            showingConfirmation -> BatchStep.CONFIRMING
-            sessionCount == 0 -> BatchStep.FIRST
-            else -> BatchStep.NEXT
-        }
+    internal var timings by mutableStateOf<CaptureTimings?>(null)
+        private set
 
     var receipts by mutableStateOf<List<Receipt>?>(null)
         private set
@@ -108,12 +111,13 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
                 if (receipts == null) receipts = emptyList()
                 val detail = screen as? Screen.SeriesDetail
                 if (detail != null && series.none { it.id == detail.id }) screen = Screen.SeriesList
-                message = "Не удалось открыть список чеков"
+                message = text(R.string.list_error)
             }
         }
     }
 
     private fun resetFeedback() {
+        retry.reset()
         signalJob?.cancel()
         signal = null
         showingConfirmation = false
@@ -124,7 +128,9 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
 
     fun showSeries(series: ReceiptSeries) { screen = Screen.SeriesDetail(series.id) }
 
-    fun camera() = resumeSeries(ReceiptSeries.start(preferences.getBoolean("autoPhoto", false)))
+    fun camera() = resumeSeries(ReceiptSeries.start(
+        preferences.getBoolean("autoPhoto", false), text(R.string.default_batch)
+    ))
 
     fun resumeSeries(series: ReceiptSeries, replace: SeriesItem? = null) {
         if (busy != null) return
@@ -136,7 +142,25 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
         sessionCount = series.items.size
         autoPhoto = replace == null && series.auto
         screen = Screen.Camera
-        if (autoPhoto) prepareSound()
+        if (autoPhoto) prepareAutoCapture()
+    }
+
+    internal fun changeMode(target: CaptureMode) {
+        if (busy != null || replacing != null || mode == target) return
+        resetFeedback()
+        message = null
+        mode = target
+        longReceipt.clear()
+        parts = 0
+    }
+
+    fun reviewParts() {
+        if (busy != null || mode != CaptureMode.LONG) return
+        val image = longReceipt.finish() ?: return
+        parts = 0
+        resetFeedback()
+        // Each section passed its own quality check before it was joined.
+        screen = Screen.Review(Scan(image, Quality.CLEAR, true))
     }
 
     private fun finishCamera() {
@@ -146,6 +170,9 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
         resetFeedback()
         activeSeries = null
         replacing = null
+        mode = CaptureMode.NORMAL
+        parts = 0
+        longReceipt.clear()
         sessionCount = 0
         refresh()
     }
@@ -157,19 +184,28 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
         activeSeries = active.copy(auto = enabled)
         resetFeedback()
         preferences.edit().putBoolean("autoPhoto", enabled).apply()
-        if (enabled) prepareSound()
+        if (enabled) prepareAutoCapture()
         if (sessionCount > 0) viewModelScope.launch {
             try {
                 withContext(archive) { seriesStore.mode(active.id, enabled) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                message = "Не удалось запомнить режим серии"
+                message = text(R.string.mode_error)
             }
         }
     }
 
+    // Dismiss only the banner. A new sheet still has to pass the OCR duplicate check.
+    internal fun endConfirmation() {
+        if (!showingConfirmation) return
+        signalJob?.cancel()
+        showingConfirmation = false
+        signal = null
+    }
+
     fun receiptRemoved() {
+        endConfirmation()
         previousPreview = null
         lastReceipt = null
         if (signal == CameraSignal.DUPLICATE) {
@@ -178,8 +214,11 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun prepareSound() {
+    private fun prepareAutoCapture() {
+        recognizer.warmUp()
         if (shutterSound != null) return
+        // Initialize the native library alongside camera startup, before the first matching pair.
+        viewModelScope.launch(Dispatchers.Default) { OpenCvRuntime.available }
         shutterSound = runCatching {
             val attributes = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -194,6 +233,7 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
     private fun indicate(result: CameraSignal) {
         signalJob?.cancel()
         signal = result
+        if (result != CameraSignal.FAILURE) retry.reset()
         showingConfirmation = result == CameraSignal.SUCCESS
         if (showingConfirmation) runCatching {
             // SoundPool applies this gain on top of the user's media volume.
@@ -202,24 +242,27 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
             }
         }
         signalJob = viewModelScope.launch {
-            // The edge glow is shorter than the confirmation and shutter lock.
+            // Visual feedback has no effect on the analyzer's readiness.
             if (result == CameraSignal.SUCCESS) launch {
                 delay(3_000L)
                 showingConfirmation = false
             }
-            delay(if (result == CameraSignal.SUCCESS) 1100L else 1800L)
+            delay(when (result) {
+                CameraSignal.SUCCESS -> 1100L
+                CameraSignal.FAILURE -> retry.next()
+                else -> 1800L
+            })
             signal = null
         }
     }
 
-    fun captureFailed(automatic: Boolean, reason: String = "Не удалось сделать снимок. Попробуйте ещё раз.") {
+    fun captureFailed(automatic: Boolean, reason: String = text(R.string.capture_error)) {
         if (screen != Screen.Camera) return
         if (automatic) indicate(CameraSignal.FAILURE)
         message = reason
     }
 
     override fun onCleared() {
-        if (recognizer.isInitialized()) recognizer.value.close()
         shutterSound?.release()
         super.onCleared()
     }
@@ -228,7 +271,7 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
     fun back() {
         if (busy != null) return
         when (val current = screen) {
-            Screen.Camera -> finishCamera()
+            Screen.Camera -> if (mode == CaptureMode.NORMAL) finishCamera() else changeMode(CaptureMode.NORMAL)
             is Screen.Crop -> screen = Screen.Review(current.scan)
             is Screen.Photo -> screen = Screen.Review(current.scan)
             is Screen.Review -> screen = if (activeSeries != null) Screen.Camera else Screen.Home
@@ -238,13 +281,13 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun photo(uri: Uri) = process("Проверяем снимок…", "Не удалось прочитать фото. Выберите другое.") {
+    fun photo(uri: Uri) = process(text(R.string.checking), text(R.string.photo_error)) {
         Screen.Review(Scan.decode(ImageDecoder.createSource(resolver, uri), fromCamera = false))
     }
 
     private suspend fun recognize(image: Bitmap): ReceiptText.Signature? {
-        val client = recognizer.value
         return withContext(Dispatchers.IO) {
+            val client = recognizer.value
             // Text stays in memory. Only the image is written to the PDF.
             val rotations = if (image.width > image.height) listOf(0, 90, 270) else listOf(0)
             rotations.firstNotNullOfOrNull { rotation ->
@@ -254,34 +297,68 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun capture(bytes: ByteArrayOutputStream, preview: PreviewSample?) {
-        if (screen != Screen.Camera || busy != null) return
-        val active = activeSeries ?: return
+    internal fun startAutoBurst() = ShotPipeline(viewModelScope)
+
+    internal fun capture(
+        frames: List<ByteArray>, preview: PreviewSample?, pipeline: ShotPipeline? = null,
+        timing: CaptureClock? = null
+    ) {
+        val active = activeSeries
+        if (screen != Screen.Camera || busy != null || active == null) {
+            pipeline?.cancel()
+            return
+        }
         val automatic = preview != null
-        busy = "Проверяем снимок…"
+        busy = text(if (pipeline != null || frames.size > 1) R.string.selecting_photo else R.string.checking)
         message = null
         viewModelScope.launch {
+            var temporary: Scan? = null
             try {
-                val scan = withContext(Dispatchers.Default) {
-                    val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes.toByteArray()))
-                    Scan.decode(source, fromCamera = true, automatic = automatic)
+                if (mode == CaptureMode.STACK) {
+                    val (pair, merged) = withContext(Dispatchers.Default) { focusPair(frames) }
+                    screen = Screen.Review(pair)
+                    message = text(if (merged) R.string.stack_merged else R.string.stack_single)
+                    return@launch
                 }
+                if (mode == CaptureMode.LONG) {
+                    val error = withContext(Dispatchers.Default) { appendSection(frames) }
+                    if (error != null) captureFailed(automatic, text(error))
+                    else {
+                        retry.reset()
+                        previousPreview = preview
+                        parts = longReceipt.count
+                    }
+                    return@launch
+                }
+                val scan = pipeline?.finish() ?: withContext(Dispatchers.Default) {
+                    bestShot(frames) { bytes ->
+                        val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+                        Scan.decode(source, fromCamera = true, automatic = automatic)
+                    }
+                }
+                if (automatic) temporary = scan
                 if (!automatic) {
                     screen = Screen.Review(scan)
                 } else if (scan.quality != Quality.CLEAR) {
-                    captureFailed(true, scan.quality.advice.second)
+                    val hint = if (scan.quality == Quality.BLURRY) R.string.auto_blurry_hint
+                        else scan.quality.advice.second
+                    captureFailed(true, text(hint))
                 } else {
-                    busy = "Распознаём чек…"
+                    timing?.reading(SystemClock.elapsedRealtime())
+                    busy = text(R.string.recognizing)
                     val recognized = try {
-                        recognize(scan.image)
+                        withContext(Dispatchers.Default) { readAutomatic(scan, recognizer.value) }
+                    } catch (blur: BlurredText) {
+                        captureFailed(true, text(R.string.auto_blurry_hint))
+                        return@launch
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
-                        captureFailed(true, "Не удалось запустить распознавание. Снимите чек вручную.")
+                        captureFailed(true, text(R.string.recognition_unavailable))
                         return@launch
                     }
                     if (recognized == null) {
-                        captureFailed(true, "Не удалось распознать чек. Покажите цены и итог или снимите вручную.")
+                        captureFailed(true, text(R.string.recognition_error))
                         return@launch
                     }
                     if (lastReceipt?.sameAs(recognized) == true) {
@@ -289,19 +366,24 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
                         indicate(CameraSignal.DUPLICATE)
                         return@launch
                     }
-                    busy = "Сохраняем PDF…"
+                    timing?.saving(SystemClock.elapsedRealtime())
+                    busy = text(R.string.saving_pdf)
                     try {
                         refreshJob?.cancel()
-                        withContext(archive) { seriesStore.save(scan.image, active, null) }
+                        withContext(archive) { seriesStore.save(scan.image, active, null, automatic = true) }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
-                        captureFailed(true, "PDF не сохранён. Проверьте свободное место и повторите съёмку.")
+                        captureFailed(true, text(R.string.capture_save_error))
                         return@launch
                     }
                     sessionCount++
                     previousPreview = preview
                     lastReceipt = recognized
+                    timing?.finish(SystemClock.elapsedRealtime())?.let {
+                        timings = it
+                        android.util.Log.i("ReceiptTiming", it.toString())
+                    }
                     indicate(CameraSignal.SUCCESS)
                     refresh()
                 }
@@ -310,18 +392,30 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
             } catch (_: Exception) {
                 captureFailed(automatic)
             } finally {
+                pipeline?.cancel()
+                temporary?.release()
                 busy = null
             }
         }
     }
 
-    fun rotate(scan: Scan) = process("Поворачиваем…", "Не удалось повернуть фото") {
+    @StringRes
+    private fun appendSection(frames: List<ByteArray>): Int? {
+        val scan = bestShot(frames) { automaticScan(decodeSection(it, 1800), crop = false) }
+        if (scan.quality != Quality.CLEAR || scan.image.width >= scan.image.height) {
+            scan.image.recycle()
+            return if (scan.quality != Quality.CLEAR) scan.quality.advice.second else R.string.portrait_required
+        }
+        return if (longReceipt.append(scan.image)) null else R.string.join_failed
+    }
+
+    fun rotate(scan: Scan) = process(text(R.string.rotating), text(R.string.rotate_error)) {
         Screen.Review(scan.rotated())
     }
 
     fun edit(scan: Scan) { screen = Screen.Crop(scan) }
 
-    fun crop(scan: Scan, bounds: Rect) = process("Проверяем снимок…", "Не удалось обрезать фото") {
+    fun crop(scan: Scan, bounds: Rect) = process(text(R.string.checking), text(R.string.crop_error)) {
         Screen.Review(scan.cropped(bounds))
     }
 
@@ -340,8 +434,8 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
     // Old PDFs may contain a sideways camera frame. Only rotate the on-screen copy.
     suspend fun viewingAngle(image: Bitmap): Int {
         if (image.width <= image.height) return 0
-        val client = recognizer.value
         return withContext(Dispatchers.IO) {
+            val client = recognizer.value
             val sample = if (image.width <= 1280) image else
                 image.scale(1280, (1280 * image.height / image.width).coerceAtLeast(1))
             try {
@@ -354,14 +448,14 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun rename(series: ReceiptSeries, item: SeriesItem?, title: String) =
-        update("Меняем название…", "Не удалось изменить название") {
+        update(text(R.string.renaming), text(R.string.rename_error)) {
             withContext(archive) { seriesStore.rename(series, item, title.trim()) }
             refresh()
             refreshJob?.join()
         }
 
     fun delete(series: ReceiptSeries, item: SeriesItem) =
-        update("Удаляем чек…", "Не удалось удалить PDF") {
+        update(text(R.string.deleting), text(R.string.delete_error)) {
             withContext(archive) { seriesStore.delete(series, item) }
             refresh()
             refreshJob?.join()
@@ -371,16 +465,16 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
         if (scan.quality != Quality.CLEAR || screen !is Screen.Review) return
         val active = activeSeries
         val replace = replacing
-        update("Сохраняем PDF…", "Не удалось сохранить PDF. Проверьте свободное место.") {
+        update(text(R.string.saving_pdf), text(R.string.save_error)) {
             if (active == null) {
                 withContext(archive) { store.save(scan.image) }
                 screen = Screen.Home
-                message = "PDF сохранён в «Загрузки/Чеки»"
+                message = text(R.string.pdf_saved)
                 refresh()
                 return@update
             }
             // A manual shutter press in auto mode can leave the same paper in view.
-            val signature = if (autoPhoto) try {
+            val signature = if (autoPhoto && mode == CaptureMode.NORMAL) try {
                 recognize(scan.image)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -389,12 +483,16 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
             val cleaned = withContext(archive) { seriesStore.save(scan.image, active, replace) }
             if (replace != null) {
                 finishCamera()
-                message = if (cleaned) "Чек заменён" else "Чек заменён. Старый PDF остался в загрузках."
+                message = if (cleaned) text(R.string.replaced) else text(R.string.replacement_warning)
                 refreshJob?.join()
+            } else if (mode != CaptureMode.NORMAL) {
+                sessionCount++
+                finishCamera()
+                message = text(R.string.pdf_saved)
             } else {
                 sessionCount++
                 screen = Screen.Camera
-                if (autoPhoto) {
+                if (autoPhoto && mode == CaptureMode.NORMAL) {
                     previousPreview = null
                     lastReceipt = signature
                     indicate(CameraSignal.SUCCESS)

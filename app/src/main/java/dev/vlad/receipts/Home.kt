@@ -18,6 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -38,7 +39,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val dayFormat = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.forLanguageTag("ru"))
+private val dayFormat = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH)
 private val timeFormat = DateTimeFormatter.ofPattern("HH:mm:ss")
 private val Receipt.dateTime get() = Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault())
 
@@ -48,14 +49,14 @@ fun Home(model: ReceiptsModel, choosePhoto: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(horizontal = 22.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Text("Мои чеки", Modifier.weight(1f), fontSize = 32.sp, fontWeight = FontWeight.Bold,
+            Text(stringResource(R.string.my_receipts), Modifier.weight(1f), fontSize = 32.sp, fontWeight = FontWeight.Bold,
                 letterSpacing = (-1).sp)
-            RoundAction(Symbol.Info, "О сканере", { showInfo = true }, background = Leaf)
+            RoundAction(Symbol.Info, stringResource(R.string.scanner_info), { showInfo = true }, background = Leaf)
         }
         val showSeries = model.screen == Screen.SeriesList
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)
             .background(Leaf, RoundedCornerShape(18.dp)).padding(4.dp).selectableGroup()) {
-            listOf("Все чеки", "Серии").forEachIndexed { index, label ->
+            listOf(stringResource(R.string.all_receipts), stringResource(R.string.batches)).forEachIndexed { index, label ->
                 val selected = showSeries == (index == 1)
                 Box(Modifier.weight(1f).clip(RoundedCornerShape(15.dp))
                     .background(if (selected) Pine else Color.Transparent)
@@ -76,24 +77,25 @@ fun Home(model: ReceiptsModel, choosePhoto: () -> Unit) {
             }
         }
         Spacer(Modifier.height(14.dp))
-        Primary(if (showSeries) "Новая серия" else "Сканировать чек", Symbol.Scan, model::camera)
+        Primary(if (showSeries) stringResource(R.string.new_batch) else stringResource(R.string.scan_receipt), Symbol.Scan, model::camera)
         if (!showSeries) {
             Spacer(Modifier.height(4.dp))
-            Secondary("Выбрать из галереи", choosePhoto, Symbol.Photo)
+            Secondary(stringResource(R.string.choose_photo), choosePhoto, Symbol.Photo)
         }
         Spacer(Modifier.height(10.dp))
     }
     if (showInfo) {
         AlertDialog(
             onDismissRequest = { showInfo = false },
-            title = { Text("Как снять чек") },
-            text = { Text(
-                "Поместите весь чек в кадр. Подойдёт фон чуть темнее бумаги. Коснитесь текста для фокусировки.\n\n" +
-                    "В режиме «Автофото» приложение проверит текст и цены на телефоне. Если края не видны, в PDF может попасть весь кадр. Дождитесь сообщения «Чек сохранён в PDF», затем замените чек.\n\n" +
-                    "Если рамка красная, следуйте подсказке. При ручной съёмке проверьте дату и сумму перед сохранением.\n\n" +
-                    "Завершите серию галочкой в левом верхнем углу. Во вкладке «Серии» можно продолжить съёмку, переснять или удалить чек. PDF хранятся в папке «Загрузки/Чеки»."
-            ) },
-            confirmButton = { TextButton({ showInfo = false }) { Text("Понятно") } }
+            title = { Text(stringResource(R.string.how_to_scan)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(stringResource(R.string.app_version, BuildConfig.VERSION_NAME),
+                        modifier = Modifier.padding(bottom = 12.dp), fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.scan_guide))
+                }
+            },
+            confirmButton = { TextButton({ showInfo = false }) { Text(stringResource(R.string.got_it)) } }
         )
     }
 }
@@ -104,10 +106,10 @@ private fun EmptyArchive() {
         horizontalAlignment = Alignment.CenterHorizontally) {
         ReceiptDrawing()
         Spacer(Modifier.height(28.dp))
-        Text("Здесь будут ваши чеки", fontSize = 23.sp, fontWeight = FontWeight.Bold,
+        Text(stringResource(R.string.empty_receipts), fontSize = 23.sp, fontWeight = FontWeight.Bold,
             letterSpacing = (-0.5).sp, textAlign = TextAlign.Center)
         Spacer(Modifier.height(10.dp))
-        Text("Сфотографируйте чек или выберите снимок. Мы проверим чёткость и сохраним PDF на телефоне.",
+        Text(stringResource(R.string.empty_receipts_hint),
             Modifier.widthIn(max = 316.dp), color = Muted, fontSize = 16.sp,
             lineHeight = 23.sp, textAlign = TextAlign.Center)
     }
@@ -124,8 +126,8 @@ private fun Archive(receipts: List<Receipt>, series: List<ReceiptSeries>, open: 
         days.forEach { (day, rows) ->
             item {
                 val label = when (day) {
-                    today -> "Сегодня"
-                    today.minusDays(1) -> "Вчера"
+                    today -> stringResource(R.string.today)
+                    today.minusDays(1) -> stringResource(R.string.yesterday)
                     else -> day.format(dayFormat)
                 }
                 Text(label, Modifier.padding(top = 15.dp, bottom = 3.dp), color = Muted,
@@ -140,7 +142,7 @@ private fun Archive(receipts: List<Receipt>, series: List<ReceiptSeries>, open: 
                             Text("PDF", color = Pine, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                            Text(labels[receipt.uri] ?: "Чек в ${receipt.dateTime.format(timeFormat)}",
+                            Text(labels[receipt.uri] ?: stringResource(R.string.receipt_at, receipt.dateTime.format(timeFormat)),
                                 fontWeight = FontWeight.SemiBold, color = Ink, fontSize = 17.sp,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(Formatter.formatShortFileSize(LocalContext.current, receipt.bytes),

@@ -19,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -83,12 +84,12 @@ internal fun ReceiptViewer(model: ReceiptsModel, document: Screen.Document? = nu
                 if (bitmap == null) detectTapGestures { controls = !controls }
             }, Alignment.Center) {
                 when {
-                    failed -> Text("Не удалось открыть PDF. Проверьте папку «Чеки».",
+                    failed -> Text(stringResource(R.string.open_pdf_error),
                         Modifier.padding(24.dp), color = Color.White)
                     bitmap == null -> CircularProgressIndicator(color = Mint)
                     else -> {
                         val turn = rotations[index]
-                        ReceiptPage(bitmap, (angle + turn) % 360, "Чек ${index + 1}") { controls = !controls }
+                        ReceiptPage(bitmap, (angle + turn) % 360, stringResource(R.string.receipt_number, index + 1)) { controls = !controls }
                     }
                 }
             }
@@ -99,24 +100,24 @@ internal fun ReceiptViewer(model: ReceiptsModel, document: Screen.Document? = nu
                 Row(Modifier.widthIn(max = 520.dp).fillMaxWidth()
                     .background(Night.copy(alpha = .94f), RoundedCornerShape(22.dp)).padding(4.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    RoundAction(Symbol.Back, "Назад", model::back, Color.Transparent, Color.White)
+                    RoundAction(Symbol.Back, stringResource(R.string.back), model::back, Color.Transparent, Color.White)
                     Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
-                        Text(if (pages.size > 1) "Чек ${current + 1} из ${pages.size}" else "Чек",
+                        Text(if (pages.size > 1) stringResource(R.string.receipt_position, current + 1, pages.size) else stringResource(R.string.receipt),
                             color = Color.White, fontWeight = FontWeight.SemiBold)
                         if (receipt != null) Text(receipt.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             fontSize = 12.sp, lineHeight = 16.sp, color = Leaf)
                     }
-                    RoundAction(Symbol.Rotate, "Повернуть для просмотра", {
+                    RoundAction(Symbol.Rotate, stringResource(R.string.rotate_view), {
                         rotations = rotations.copyOf().apply { set(current, (get(current) + 90) % 360) }
                     }, Color.Transparent, Color.White)
-                    if (receipt != null) RoundAction(Symbol.Open, "Открыть в другом приложении", {
+                    if (receipt != null) RoundAction(Symbol.Open, stringResource(R.string.open_with), {
                         try {
                             context.startActivity(Intent(Intent.ACTION_VIEW).apply {
                                 setDataAndType(receipt.uri, "application/pdf")
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             })
                         } catch (_: ActivityNotFoundException) {
-                            model.notifyUser("На телефоне нет другого приложения для PDF")
+                            model.notifyUser(context.getString(R.string.pdf_app_missing))
                         }
                     }, Color.Transparent, Color.White)
                 }

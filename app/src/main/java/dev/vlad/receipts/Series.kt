@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -24,9 +25,9 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val seriesFormat = DateTimeFormatter.ofPattern("d MMM yyyy · HH:mm", Locale.forLanguageTag("ru"))
+private val seriesFormat = DateTimeFormatter.ofPattern("d MMM yyyy · HH:mm", Locale.ENGLISH)
 private val ReceiptSeries.date get() = Instant.ofEpochMilli(created).atZone(ZoneId.systemDefault()).format(seriesFormat)
-private val ReceiptSeries.mode get() = if (auto) "Автофото" else "Ручной режим"
+private val ReceiptSeries.mode @Composable get() = if (auto) stringResource(R.string.auto_capture) else stringResource(R.string.manual_mode)
 
 @Composable
 fun SeriesList(groups: List<ReceiptSeries>, open: (ReceiptSeries) -> Unit) {
@@ -36,8 +37,8 @@ fun SeriesList(groups: List<ReceiptSeries>, open: (ReceiptSeries) -> Unit) {
                 Glyph(Symbol.Stack, Modifier.size(48.dp), Pine)
             }
             Spacer(Modifier.height(20.dp))
-            Text("Пока нет серий", fontSize = 23.sp, fontWeight = FontWeight.Bold)
-            Text("Снимите один или несколько чеков и нажмите галочку в углу камеры.",
+            Text(stringResource(R.string.empty_batches), fontSize = 23.sp, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.empty_batches_hint),
                 Modifier.padding(12.dp).widthIn(max = 300.dp), color = Muted, textAlign = TextAlign.Center)
         }
         return
@@ -50,7 +51,7 @@ fun SeriesList(groups: List<ReceiptSeries>, open: (ReceiptSeries) -> Unit) {
                     Column(Modifier.widthIn(min = 54.dp).background(Leaf, RoundedCornerShape(15.dp))
                         .padding(9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Glyph(Symbol.Stack, Modifier.size(21.dp), Pine)
-                        Text("${series.items.size} PDF", fontSize = 12.sp, color = Pine, fontWeight = FontWeight.Bold)
+                        Text(pdfCount(series.items.size), fontSize = 12.sp, color = Pine, fontWeight = FontWeight.Bold)
                     }
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text(series.title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
@@ -70,15 +71,15 @@ fun SeriesDetailScreen(model: ReceiptsModel, id: String) {
     val series = model.series.firstOrNull { it.id == id }
     if (series == null) {
         Column {
-            Header("Серия чеков", model::back)
+            Header(stringResource(R.string.batch), model::back)
             Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
         }
         return
     }
     var rename by remember(id) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        Header("Серия чеков", model::back) {
-            RoundAction(Symbol.Edit, "Переименовать серию", { rename = true }, background = Leaf)
+        Header(stringResource(R.string.batch), model::back) {
+            RoundAction(Symbol.Edit, stringResource(R.string.rename_batch), { rename = true }, background = Leaf)
         }
         Column(Modifier.weight(1f).padding(horizontal = 20.dp)) {
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp),
@@ -91,7 +92,7 @@ fun SeriesDetailScreen(model: ReceiptsModel, id: String) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Glyph(Symbol.Stack, Modifier.size(19.dp), Mint)
                             Spacer(Modifier.width(8.dp))
-                            Text("${series.items.size} PDF   ·   ${series.mode}", color = Mint,
+                            Text(stringResource(R.string.batch_summary, pdfCount(series.items.size), series.mode), color = Mint,
                                 fontWeight = FontWeight.SemiBold)
                         }
                     }
@@ -101,18 +102,18 @@ fun SeriesDetailScreen(model: ReceiptsModel, id: String) {
                 }
             }
             Spacer(Modifier.height(6.dp))
-            Primary("Продолжить серию", Symbol.Scan) { model.resumeSeries(series) }
+            Primary(stringResource(R.string.continue_batch), Symbol.Scan) { model.resumeSeries(series) }
             Spacer(Modifier.height(14.dp))
         }
     }
-    if (rename) NameDialog("Название серии", series.title, { rename = false }) {
+    if (rename) NameDialog(stringResource(R.string.batch_name), series.title, { rename = false }) {
         model.rename(series, null, it)
     }
 }
 
 @Composable
 private fun SeriesRow(model: ReceiptsModel, series: ReceiptSeries, item: SeriesItem, number: Int) {
-    val title = item.label.ifBlank { "Чек №$number" }
+    val title = if (item.label.isBlank()) stringResource(R.string.receipt_number, number) else item.label
     var menu by remember { mutableStateOf(false) }
     var rename by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
@@ -129,31 +130,31 @@ private fun SeriesRow(model: ReceiptsModel, series: ReceiptSeries, item: SeriesI
                     color = Muted, fontSize = 14.sp)
             }
             Box {
-                RoundAction(Symbol.More, "Действия с чеком №$number", { menu = true }, background = Paper)
+                RoundAction(Symbol.More, stringResource(R.string.receipt_actions, number), { menu = true }, background = Paper)
                 DropdownMenu(menu, { menu = false }, containerColor = Color.White) {
-                    DropdownMenuItem(text = { Text("Переименовать") }, leadingIcon = { Glyph(Symbol.Edit) },
+                    DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, leadingIcon = { Glyph(Symbol.Edit) },
                         onClick = { menu = false; rename = true })
-                    DropdownMenuItem(text = { Text("Переснять") }, leadingIcon = { Glyph(Symbol.Scan) },
+                    DropdownMenuItem(text = { Text(stringResource(R.string.retake)) }, leadingIcon = { Glyph(Symbol.Scan) },
                         onClick = { menu = false; model.resumeSeries(series, item) })
-                    DropdownMenuItem(text = { Text("Удалить", color = MaterialTheme.colorScheme.error) },
+                    DropdownMenuItem(text = { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) },
                         leadingIcon = { Glyph(Symbol.Delete, color = MaterialTheme.colorScheme.error) },
                         onClick = { menu = false; deleting = true })
                 }
             }
         }
     }
-    if (rename) NameDialog("Название чека", title, { rename = false }) { model.rename(series, item, it) }
+    if (rename) NameDialog(stringResource(R.string.receipt_name), title, { rename = false }) { model.rename(series, item, it) }
     if (deleting) AlertDialog(
         onDismissRequest = { deleting = false },
-        title = { Text("Удалить «$title»?") },
-        text = { Text("PDF будет удалён с телефона без возможности восстановления." +
-            if (series.items.size == 1) " Это последний чек, поэтому серия тоже исчезнет." else "") },
+        title = { Text(stringResource(R.string.delete_title, title)) },
+        text = { Text(stringResource(if (series.items.size == 1) R.string.delete_last_warning
+            else R.string.delete_pdf_warning)) },
         confirmButton = {
             TextButton({ deleting = false; model.delete(series, item) }) {
-                Text("Удалить", color = MaterialTheme.colorScheme.error)
+                Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
             }
         },
-        dismissButton = { TextButton({ deleting = false }) { Text("Отмена") } }
+        dismissButton = { TextButton({ deleting = false }) { Text(stringResource(R.string.cancel)) } }
     )
 }
 
@@ -164,10 +165,10 @@ private fun NameDialog(title: String, original: String, close: () -> Unit, save:
         onDismissRequest = close,
         title = { Text(title) },
         text = { OutlinedTextField(value, { if (it.length <= 60) value = it }, singleLine = true,
-            modifier = Modifier.fillMaxWidth(), label = { Text("Название") }) },
+            modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.name)) }) },
         confirmButton = {
-            TextButton({ save(value.trim()); close() }, enabled = value.isNotBlank()) { Text("Сохранить") }
+            TextButton({ save(value.trim()); close() }, enabled = value.isNotBlank()) { Text(stringResource(R.string.save)) }
         },
-        dismissButton = { TextButton(close) { Text("Отмена") } }
+        dismissButton = { TextButton(close) { Text(stringResource(R.string.cancel)) } }
     )
 }

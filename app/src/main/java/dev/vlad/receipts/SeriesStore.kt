@@ -9,6 +9,7 @@ import androidx.core.database.sqlite.transaction
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.UUID
 
 data class SeriesItem(val id: String, val label: String, val receipt: Receipt)
@@ -21,10 +22,10 @@ data class ReceiptSeries(
     val items: List<SeriesItem> = emptyList()
 ) {
     companion object {
-        fun start(auto: Boolean): ReceiptSeries {
+        fun start(auto: Boolean, titleFormat: String): ReceiptSeries {
             val now = Instant.now()
-            val title = now.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("dd.MM · HH:mm:ss"))
-            return ReceiptSeries(UUID.randomUUID().toString(), now.toEpochMilli(), "Серия $title", auto)
+            val title = now.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM · HH:mm:ss", Locale.ENGLISH))
+            return ReceiptSeries(UUID.randomUUID().toString(), now.toEpochMilli(), titleFormat.format(Locale.ENGLISH, title), auto)
         }
     }
 }
@@ -85,12 +86,12 @@ class SeriesStore(context: Context, private val files: ReceiptStore) :
     }
 
     /** Commit the new file and its membership before attempting to remove the old PDF. */
-    fun save(image: Bitmap, series: ReceiptSeries, replace: SeriesItem?): Boolean {
-        files.save(image) { newUri ->
+    fun save(image: Bitmap, series: ReceiptSeries, replace: SeriesItem?, automatic: Boolean = false): Boolean {
+        files.save(image, automatic) { newUri ->
             writableDatabase.transaction {
                 if (replace == null) {
                     execSQL("INSERT OR IGNORE INTO series(id,created,title,auto) VALUES(?,?,?,?)",
-                        arrayOf(series.id, series.created, series.title, if (series.auto) 1 else 0))
+                        arrayOf<Any>(series.id, series.created, series.title, if (series.auto) 1 else 0))
                     mode(series.id, series.auto)
                     insertOrThrow("entries", null, ContentValues().apply {
                         put("id", UUID.randomUUID().toString())

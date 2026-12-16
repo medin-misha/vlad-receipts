@@ -12,10 +12,17 @@ android {
         applicationId = "dev.vlad.receipts"
         minSdk = 29
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.11.0"
+        versionCode = 16
+        versionName = "0.15.0"
+        if (providers.gradleProperty("arm64Only").orNull == "true") {
+            ndk.abiFilters += "arm64-v8a"
+        }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -34,6 +41,9 @@ dependencies {
     implementation("androidx.camera:camera-camera2:$cameraX")
     implementation("androidx.camera:camera-lifecycle:$cameraX")
     implementation("androidx.camera:camera-view:$cameraX")
+    implementation("org.opencv:opencv:4.14.0")
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
     testImplementation("junit:junit:4.13.2")
 }

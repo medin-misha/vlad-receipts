@@ -1,0 +1,187 @@
+package dev.vlad.receipts
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import org.junit.Assert.*
+import org.junit.Test
+import org.opencv.android.Utils
+import org.opencv.core.Mat
+import org.opencv.core.Size
+import org.opencv.imgproc.Imgproc
+import kotlin.random.Random
+
+class ScanPipelineTest {
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(32, 32, 32)
+        typeface = Typeface.MONOSPACE
+        textSize = 26f
+    }
+
+    private fun roll(height: Int): Bitmap {
+        val page = createBitmap(480, height)
+        val canvas = Canvas(page)
+        canvas.drawColor(Color.rgb(228, 228, 228))
+        val random = Random(2471)
+        for (row in 40 until height step 40) {
+            val item = "Item " + random.nextInt(100000, 999999)
+            canvas.drawText(item, 42f, row.toFloat(), ink)
+            canvas.drawText(random.nextInt(10, 99).toString() + ".99", 350f, row.toFloat(), ink)
+        }
+        return page
+    }
+
+    @Test fun blueReceiptWithNoFocusCallbackAndAnUnstableBoundary() {
+        assertTrue(OpenCvRuntime.available)
+        val source = createBitmap(960, 1920)
+        val canvas = Canvas(source)
+        canvas.drawColor(Color.rgb(48, 48, 52))
+        val paper = Paint().apply { color = Color.rgb(191, 212, 222) }
+        canvas.drawRect(210f, 450f, 750f, 1380f, paper)
+        canvas.drawText("TEST MARKET", 270f, 518f, ink)
+        for (i in 1..13) {
+            canvas.drawText("Sample item $i", 262f, 540f + i * 48f, ink)
+            canvas.drawText("1.00", 620f, 540f + i * 48f, ink)
+        }
+        canvas.drawText("TOTAL             13.00", 262f, 1280f, ink)
+        val preview = source.scale(320, 640)
+        val original = preview.luma()
+        val random = Random(21)
+        val shutter = AutoShutter()
+        val detector = ReceiptDetector()
+        val passes = mutableSetOf<FocusPass>()
+        for (i in 0..40) {
+            val gray = IntArray(original.size) { original[it] + random.nextInt(-6, 7) }
+            val seen = detector.observe(gray, 320, 640, PaperContour::find)
+            val box = requireNotNull(seen.box)
+            val jitter = if (i % 2 == 0) 7 else 0
+            val state = shutter.update(gray, 320, 640, seen.copy(box = box.copy(bottom = box.bottom + jitter)), 160L * i)
+            shutter.focus?.let { passes.add(it.pass) }
+            if (state == AutoShutter.State.CAPTURE) break
+        }
+        assertEquals(setOf(FocusPass.TEXT, FocusPass.RETRY, FocusPass.CONTINUOUS), passes)
+        assertNotNull(shutter.captured)
+        val scan = automaticScan(source)
+        assertEquals(Quality.CLEAR, scan.quality)
+        val client = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        try {
+            assertNotNull(readAutomatic(scan.image, client))
+        } finally {
+            client.close()
+            scan.image.recycle()
+            preview.recycle()
+        }
+    }
+
+    @Test fun matchingSectionsJoinOnceWithoutDuplicatingRows() {
+        val full = roll(1200)
+        val parts = LongReceipt()
+        assertTrue(parts.append(Bitmap.createBitmap(full, 0, 0, 480, 720)))
+        assertFalse(parts.append(Bitmap.createBitmap(full, 0, 0, 480, 720)))
+        assertEquals(1, parts.count)
+        assertTrue(parts.append(Bitmap.createBitmap(full, 0, 480, 480, 720)))
+        val result = checkNotNull(parts.finish())
+        assertEquals(1200, result.height)
+        assertTrue(result.sameAs(full))
+        assertEquals(0, parts.count)
+        result.recycle()
+        full.recycle()
+    }
+
+    @Test fun unambiguousComplementaryFocusCombinesButChangedTextDoesNot() {
+        assertTrue(OpenCvRuntime.available)
+        val sharp = roll(1280)
+        val region = Mat()
+        val blurred = createBitmap(480, 1280)
+        try {
+            Utils.bitmapToMat(sharp, region)
+            Imgproc.GaussianBlur(region, region, Size(7.0, 7.0), 1.0)
+            Utils.matToBitmap(region, blurred)
+        } finally {
+            region.release()
+        }
+        val first = sharp.copy(Bitmap.Config.ARGB_8888, true)
+        val second = sharp.copy(Bitmap.Config.ARGB_8888, true)
+        val lower = android.graphics.Rect(0, 660, 480, 1280)
+        val upper = android.graphics.Rect(0, 0, 480, 620)
+        Canvas(first).drawBitmap(blurred, lower, lower, null)
+        Canvas(second).drawBitmap(blurred, upper, upper, null)
+        assertNull(stackFocus(sharp, sharp.copy(Bitmap.Config.ARGB_8888, true)))
+        val result = checkNotNull(stackFocus(first, second))
+        assertTrue(result.sameAs(sharp))
+        Canvas(second).drawText("9", 310f, 1040f, ink)
+        assertNull(stackFocus(first, second))
+        for (bitmap in listOf(sharp, blurred, first, second, result)) bitmap.recycle()
+    }
+
+    @Test fun inkSurvivesCorrectionAndLocalOcr() {
+        assertTrue(OpenCvRuntime.available)
+        val source = createBitmap(720, 1440)
+        val canvas = Canvas(source)
+        canvas.drawColor(Color.DKGRAY)
+        val page = roll(1200)
+        canvas.drawBitmap(page, 120f, 120f, null)
+        val sample = source.luma()
+        assertNotNull(PaperContour.find(sample, 720, 1440))
+        val scan = automaticScan(source)
+        assertEquals(Quality.CLEAR, scan.quality)
+        assertTrue(scan.image.width in 480..510 && scan.image.height in 1200..1230)
+        val client = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        try {
+            assertNotNull(readAutomatic(scan.image, client))
+        } finally {
+            client.close()
+            scan.image.recycle()
+            page.recycle()
+        }
+    }
+
+    @Test fun rejectedOrLowerScoringShotsAreReleased() {
+        val frames = listOf(byteArrayOf(0), byteArrayOf(1))
+        val first = Scan(roll(720), Quality.CLEAR, true, 55.0)
+        val second = Scan(roll(720), Quality.CLEAR, true, 72.0)
+        val winner = bestShot(frames) { if (it === frames.first()) first else second }
+        assertSame(second, winner)
+        assertTrue(first.image.isRecycled)
+        val blurry = Scan(roll(720), Quality.BLURRY, true, 80.0)
+        assertSame(winner, bestShot(frames) { if (it === frames.first()) blurry else winner })
+        assertTrue(blurry.image.isRecycled)
+        assertFalse(winner.image.isRecycled)
+        winner.image.recycle()
+    }
+
+    @Test fun incompleteSheetCanOnlyPassInSectionMode() {
+        assertTrue(OpenCvRuntime.available)
+        val source = createBitmap(720, 1200)
+        val page = roll(1200)
+        Canvas(source).apply {
+            drawColor(Color.DKGRAY)
+            drawBitmap(page, 120f, 0f, null)
+        }
+        val gray = source.luma()
+        assertTrue(ReceiptDetector().section(gray, 720, 1200).printed)
+        assertEquals(Quality.CLIPPED, automaticScan(source).quality)
+        assertEquals(Quality.CLEAR, automaticScan(source, crop = false).quality)
+        source.recycle()
+        page.recycle()
+    }
+
+    @Test fun nativeMotionTracksPrintedText() {
+        assertTrue(OpenCvRuntime.available)
+        val frame = roll(720)
+        val pixels = frame.luma()
+        val box = ReceiptDetector.Paper(0, 0, 480, 720)
+        val motion = ReceiptMotion()
+        assertFalse(motion.steady(pixels, 480, 720, box))
+        assertTrue(motion.steady(pixels, 480, 720, box))
+        val moved = IntArray(pixels.size) { pixels[(it + 6) % pixels.size] }
+        assertFalse(motion.steady(moved, 480, 720, box))
+        frame.recycle()
+    }
+}

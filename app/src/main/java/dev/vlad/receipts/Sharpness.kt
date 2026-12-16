@@ -4,7 +4,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-enum class Quality { CLEAR, BLURRY, DARK, BRIGHT, NO_DETAIL, TOO_SMALL }
+enum class Quality { CLEAR, BLURRY, DARK, BRIGHT, NO_DETAIL, TOO_SMALL, CLIPPED }
 
 /** Input is 8-bit luminance, with the longer edge scaled to at most 1200 px. */
 object Sharpness {

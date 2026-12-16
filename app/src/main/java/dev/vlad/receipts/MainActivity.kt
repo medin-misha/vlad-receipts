@@ -19,6 +19,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
@@ -44,6 +45,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ReceiptApp(model: ReceiptsModel) {
     val current = model.screen
+    val context = LocalContext.current
     val notifications = remember { SnackbarHostState() }
     val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
         if (uri != null) model.photo(uri)
@@ -52,7 +54,7 @@ private fun ReceiptApp(model: ReceiptsModel) {
         try {
             picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
         } catch (_: ActivityNotFoundException) {
-            model.notifyUser("Не удалось открыть галерею")
+            model.notifyUser(context.getString(R.string.gallery_error))
         }
     }
     LifecycleResumeEffect(Unit) {

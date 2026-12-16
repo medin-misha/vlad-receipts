@@ -2,10 +2,10 @@ package dev.vlad.receipts
 
 /** ML Kit reads lines, not document types. Never require a particular shop or alphabet. */
 internal object ReceiptText {
-    private val date = Regex("""\b(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}[./-]\d{1,2}[./-]\d{1,2})\b""")
+    val date = Regex("""\b(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}[./-]\d{1,2}[./-]\d{1,2})\b""")
     private val time = Regex("""\b\d{1,2}:\d{2}(?::\d{2})?\b""")
-    private val amount = Regex("""(?<![\d.,])\d{1,7}[.,]\s?\d{2}(?!\d)""")
-    private val total = Regex(
+    val amount = Regex("""(?<![\d.,])\d{1,7}[.,]\s?\d{2}(?!\d)""")
+    val total = Regex(
         """\b(total|summe|gesamt|betrag|suma|sous-total|totale|amount|итого|сумма|разом|сума|всього|к оплате)\b""",
         RegexOption.IGNORE_CASE
     )

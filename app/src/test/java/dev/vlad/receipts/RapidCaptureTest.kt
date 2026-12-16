@@ -1,0 +1,162 @@
+package dev.vlad.receipts
+
+import android.hardware.camera2.CaptureResult
+import dev.vlad.receipts.AutoShutter.State
+import dev.vlad.receipts.ReceiptDetector.Observation
+import dev.vlad.receipts.ReceiptDetector.Paper
+import org.junit.Assert.*
+import org.junit.Test
+
+class RapidCaptureTest {
+    private val w = 120
+    private val h = 160
+    private val paper = Paper(30, 10, 90, 150)
+    private val seen = Observation(paper, true, true)
+    private val print = IntArray(w * h) {
+        val x = it % w
+        val y = it / w
+        when {
+            x !in 30..89 || y !in 10..149 -> 65
+            x in 38..80 && y in 25..130 && x % 7 < 3 && y % 15 < 5 -> 40
+            else -> 220
+        }
+    }
+
+    private fun lens(t: Long, af: Int = CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED,
+                     moving: Boolean = false) =
+        LensReading((t + 1) * 1_000_000, t, af, moving, 3f)
+
+    private fun AutoShutter.feed(t: Long, reading: LensReading = lens(t), gray: IntArray = print) =
+        update(gray, w, h, seen, t, reading)
+
+    private fun reused(): AutoShutter {
+        val gate = AutoShutter()
+        assertEquals(State.STEADY, gate.feed(0))
+        assertEquals(State.FOCUSING, gate.feed(60))
+        val req = requireNotNull(gate.focus)
+        assertNotNull(req.frame)
+        req.reused = true
+        req.result = FocusResult.SUCCESS
+        return gate
+    }
+
+    @Test fun rapidWindowNeedsFreshLensEvidenceAndThreeStableLightSamples() {
+        val gate = reused()
+        for (t in 120L..240L step 60) assertEquals(State.EXPOSURE, gate.feed(t))
+        assertEquals(State.CAPTURE, gate.feed(300))
+        assertNotNull(gate.focus?.measured)
+
+        val unknown = reused()
+        for (t in 120L..420L step 60) assertEquals(State.EXPOSURE, unknown.feed(t, LensReading.UNKNOWN))
+        assertEquals(State.CAPTURE, unknown.feed(480, LensReading.UNKNOWN))
+    }
+
+    @Test fun staleLockChangedDistanceAndMovementCannotPassFastPath() {
+        val gate = reused()
+        for (t in 120L..240L step 60) gate.feed(t)
+        assertEquals(State.FOCUSING, gate.feed(300, lens(300).copy(distance = 4f)))
+        assertEquals(FocusPass.RETRY, gate.focus?.pass)
+        assertNull(gate.captured)
+        val moving = reused()
+        assertEquals(State.FOCUSING, moving.feed(120, lens(120, moving = true)))
+        assertEquals(FocusPass.RETRY, moving.focus?.pass)
+        val stale = lens(200)
+        assertTrue(stale.currentFor(stale.timestamp, 230))
+        assertFalse(stale.currentFor(stale.timestamp - 1, 230))
+        assertFalse(stale.currentFor(stale.timestamp, 500))
+        assertFalse(stale.currentFor(stale.timestamp + 200_000_000, 205))
+    }
+
+    @Test fun contradictoryMovingFlagNeedsConsistentIndependentDistanceSamples() {
+        val history = ArrayDeque((0L..150L step 50L).map { lens(it, moving = true) })
+        val last = history.last()
+        assertTrue(last.hasStableDistance(history))
+        assertFalse(last.copy(distance = null).hasStableDistance(history))
+        assertFalse(last.copy(af = CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN).hasStableDistance(history))
+        assertFalse(history[2].hasStableDistance(history))
+        history[1] = history[1].copy(distance = 2.8f)
+        assertFalse(last.hasStableDistance(history))
+        history[1] = history[0]
+        assertFalse(last.hasStableDistance(history))
+    }
+
+    @Test fun missingCallbackNeedsANewCycleAndTwoDifferentSharpLockedFrames() {
+        val gate = AutoShutter()
+        gate.feed(0)
+        gate.feed(60)
+        val req = requireNotNull(gate.focus)
+        req.dispatched = 60
+        for (t in 120L..300L step 60) gate.feed(t)
+        assertFalse(req.metadataConfirmed)
+        assertEquals(State.FOCUSING, gate.feed(360, lens(360, CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN, true)))
+        assertEquals(State.FOCUSING, gate.feed(420))
+        assertEquals(State.FOCUSING, gate.feed(480, lens(420)))
+        assertFalse(req.metadataConfirmed)
+        assertEquals(State.EXPOSURE, gate.feed(540))
+        assertTrue(req.metadataConfirmed)
+        assertEquals(State.CAPTURE, gate.feed(600))
+    }
+
+    @Test fun onlyFreshNegativeLensResultsVetoAnEarlierSuccess() {
+        val gate = AutoShutter()
+        gate.feed(0)
+        gate.feed(60)
+        val request = requireNotNull(gate.focus)
+        request.dispatched = 60
+        request.result = FocusResult.SUCCESS
+        val failed = CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED
+        assertEquals(State.EXPOSURE, gate.feed(120, lens(50, failed)))
+        for (t in 180L..420L step 60) gate.feed(t)
+        assertSame(request, gate.focus)
+        assertEquals(State.FOCUSING, gate.feed(480, lens(480, failed)))
+        assertEquals(FocusPass.RETRY, gate.focus?.pass)
+        assertNull(gate.captured)
+    }
+
+    @Test fun apparentLensSweepContinuesTheRequestButRestartsStability() {
+        val blurred = IntArray(print.size) { i ->
+            if (i % w !in 2 until w - 2 || i / w !in 2 until h - 2) print[i]
+            else (-2..2).sumOf { y -> (-2..2).sumOf { x -> print[i + y * w + x] } } / 25
+        }
+        val gate = AutoShutter()
+        gate.feed(0)
+        gate.feed(60)
+        val request = requireNotNull(gate.focus)
+        assertEquals(State.FOCUSING, gate.feed(120, gray = blurred))
+        assertEquals(State.FOCUSING, gate.feed(180))
+        assertSame(request, gate.focus)
+        request.result = FocusResult.SUCCESS
+        for (t in 240L..600L step 60) assertNotEquals(State.CAPTURE, gate.feed(t))
+        assertEquals(State.CAPTURE, gate.feed(660))
+    }
+
+    @Test fun droppedSingleRowStartsNewCaptureBeforeBannerExpires() {
+        val before = print.copyOf()
+        for (y in 90..94) for (x in 38..80) before[y * w + x] = 220
+        val gate = AutoShutter(PreviewSample(print, w, paper))
+        assertEquals(State.WAITING, gate.feed(0))
+        assertEquals(State.STEADY, gate.feed(150, gray = before))
+        assertEquals(State.FOCUSING, gate.feed(210, gray = before))
+        gate.focus!!.result = FocusResult.SUCCESS
+        for (t in 270L..570L step 60) assertNotEquals(State.CAPTURE, gate.feed(t, gray = before))
+        assertEquals(State.CAPTURE, gate.feed(630, gray = before))
+    }
+
+    @Test fun elapsedTimesStartAtNewPaperAndAvoidDoubleCountingThePair() {
+        val timing = CaptureClock()
+        timing.preview(10, State.SEARCHING, true, false)
+        timing.preview(100, State.WAITING, true, false)
+        timing.preview(300, State.STEADY, true, false)
+        timing.preview(360, State.FOCUSING, true, true)
+        timing.preview(480, State.EXPOSURE, true, false)
+        timing.preview(600, State.CAPTURE, true, false)
+        timing.requested(610, true, true)
+        timing.started(655)
+        timing.started(801)
+        timing.received(930)
+        timing.reading(960)
+        timing.saving(1220)
+        assertEquals(CaptureTimings(60, 120, 130, 310, 355, 320, 30, 260, 100, 1020,
+            1, true, true), timing.finish(1320))
+    }
+}
