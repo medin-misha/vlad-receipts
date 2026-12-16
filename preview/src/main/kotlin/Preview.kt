@@ -21,7 +21,7 @@ private data class Preview(val original: BufferedImage, val output: BufferedImag
 private fun process(file: File): Preview {
     val source = ImageIO.createImageInputStream(file).use { stream ->
         val reader = ImageIO.getImageReaders(stream).asSequence().firstOrNull()
-            ?: error("Выберите JPEG или PNG")
+            ?: error("Choose a JPEG or PNG image")
         try {
             reader.input = stream
             val step = max(1, max(reader.getWidth(0), reader.getHeight(0)) / ReceiptRectifier.MAX_SIDE)
@@ -40,18 +40,18 @@ private fun process(file: File): Preview {
         dispose()
     }
     val result = ReceiptRectifier.correct(original.getRGB(0, 0, w, h, null, 0, w), w, h)
-        ?: return Preview(original, original, null, "Весь кадр · На Android чек проверит Google ML Kit")
+        ?: return Preview(original, original, null, "Full image · Google ML Kit checks the receipt on Android")
     val image = BufferedImage(result.width, result.height, BufferedImage.TYPE_INT_RGB)
     image.setRGB(0, 0, image.width, image.height, result.pixels, 0, image.width)
     val status = when (result.quality) {
-        Quality.CLEAR -> "Снимок чёткий"
-        Quality.BLURRY -> "Снимок размыт"
-        Quality.DARK -> "Темно"
-        Quality.BRIGHT -> "Засвет"
-        Quality.TOO_SMALL -> "Мало пикселей"
-        else -> "Мало деталей"
+        Quality.CLEAR -> "Photo is clear"
+        Quality.BLURRY -> "Blurry photo"
+        Quality.DARK -> "Too dark"
+        Quality.BRIGHT -> "Too bright"
+        Quality.TOO_SMALL -> "Photo too small"
+        else -> "Not enough detail"
     }
-    val mode = if (result.padded) "Обрезка с запасом" else "Перспектива исправлена"
+    val mode = if (result.padded) "Cropped with margins" else "Perspective corrected"
     return Preview(original, image, result.corners, "$mode    ·    $status    ·    ${image.width} × ${image.height} px")
 }
 
@@ -105,25 +105,25 @@ private class PhotoPane(private val title: String) : JPanel() {
 }
 
 private class ComparePanel(sample: File) : JPanel(BorderLayout(0, 18)) {
-    private val before = PhotoPane("Исходное фото")
-    private val after = PhotoPane("После выравнивания")
-    private val status = JLabel("Открываем фото…")
+    private val before = PhotoPane("Original photo")
+    private val after = PhotoPane("Corrected photo")
+    private val status = JLabel("Opening photo…")
     private var generation = 0
 
     init {
         background = paper
         border = BorderFactory.createEmptyBorder(20, 26, 22, 26)
         val header = JPanel(BorderLayout()).apply { isOpaque = false }
-        header.add(JLabel("Проверка чека").apply {
+        header.add(JLabel("Receipt preview").apply {
             foreground = ink
             font = font.deriveFont(Font.BOLD, 25f)
         }, BorderLayout.WEST)
         header.add(JPanel(FlowLayout(FlowLayout.RIGHT, 8, 0)).apply {
             isOpaque = false
-            add(JButton("Пример").apply { addActionListener { load(sample) } })
-            add(JButton("Открыть фото…").apply {
+            add(JButton("Sample").apply { addActionListener { load(sample) } })
+            add(JButton("Open photo…").apply {
                 addActionListener {
-                    val dialog = FileDialog(SwingUtilities.getWindowAncestor(this) as Frame, "Выберите чек")
+                    val dialog = FileDialog(SwingUtilities.getWindowAncestor(this) as Frame, "Choose a receipt")
                     dialog.isVisible = true
                     dialog.files.firstOrNull()?.let { load(it) }
                     dialog.dispose()
@@ -159,7 +159,7 @@ private class ComparePanel(sample: File) : JPanel(BorderLayout(0, 18)) {
 
     fun load(file: File) {
         val id = ++generation
-        status.text = "Обрабатываем фото…"
+        status.text = "Processing photo…"
         object : SwingWorker<Preview, Unit>() {
             override fun doInBackground() = process(file)
             override fun done() {
@@ -168,7 +168,7 @@ private class ComparePanel(sample: File) : JPanel(BorderLayout(0, 18)) {
                 catch (_: Exception) {
                     before.photo = null
                     after.photo = null
-                    status.text = "Файл не открылся. Выберите JPEG или PNG."
+                    status.text = "Could not open this file. Choose a JPEG or PNG image."
                     repaint()
                 }
             }
@@ -199,7 +199,7 @@ fun main(args: Array<String>) {
     SwingUtilities.invokeLater {
         UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
         val panel = ComparePanel(sample)
-        JFrame("Чеки — локальный просмотр").apply {
+        JFrame("Receipts — Local preview").apply {
             defaultCloseOperation = JFrame.EXIT_ON_CLOSE
             contentPane = panel
             minimumSize = Dimension(670, 440)
