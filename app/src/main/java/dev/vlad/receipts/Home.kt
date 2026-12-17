@@ -46,6 +46,7 @@ private val Receipt.dateTime get() = Instant.ofEpochMilli(timestamp).atZone(Zone
 @Composable
 fun Home(model: ReceiptsModel, choosePhoto: () -> Unit) {
     var showInfo by remember { mutableStateOf(false) }
+    val store = rememberClientStore()
     Column(Modifier.fillMaxSize().padding(horizontal = 22.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -74,9 +75,12 @@ fun Home(model: ReceiptsModel, choosePhoto: () -> Unit) {
             }
         }
         if (model.screen == Screen.Clients) {
-            ClientsTab()
+            ClientsTab(store)
             Spacer(Modifier.height(10.dp))
             return@Column
+        }
+        ClientPicker(store, store.directory.selected) { client ->
+            store.update(store.directory.select(client.id))
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             val receipts = model.receipts

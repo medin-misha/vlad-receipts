@@ -44,8 +44,7 @@ internal fun rememberClientStore(): ClientStore {
 }
 
 @Composable
-internal fun ColumnScope.ClientsTab() {
-    val store = rememberClientStore()
+internal fun ColumnScope.ClientsTab(store: ClientStore) {
     val directory = store.directory
     var adding by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
@@ -161,4 +160,43 @@ internal fun ClientEditor(existing: Client?, close: () -> Unit, save: (Client) -
         },
         dismissButton = { TextButton(close) { Text(stringResource(R.string.cancel)) } }
     )
+}
+
+@Composable
+internal fun ClientPicker(store: ClientStore, selected: Client?, enabled: Boolean = true, select: (Client) -> Unit) {
+    var choosing by rememberSaveable { mutableStateOf(false) }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    val clients = store.directory.clients
+    if (selected == null) {
+        OutlinedButton({ if (clients.isEmpty()) adding = true else choosing = true },
+            Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = enabled) {
+            Glyph(Symbol.Client)
+            Spacer(Modifier.width(10.dp))
+            Text(stringResource(if (clients.isEmpty()) R.string.add_client else R.string.select_client))
+        }
+    } else {
+        ClientRow(selected, { choosing = true }, enabled) { Glyph(Symbol.Forward, color = Pine) }
+    }
+    if (choosing) AlertDialog(
+        onDismissRequest = { choosing = false },
+        title = { Text(stringResource(R.string.select_client)) },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(clients, key = { it.id }) { client ->
+                    ClientRow(client, { select(client); choosing = false }) {
+                        if (client.id == selected?.id) Glyph(Symbol.Check, color = Pine)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton({ choosing = false; adding = true }) { Text(stringResource(R.string.add_client)) }
+        },
+        dismissButton = { TextButton({ choosing = false }) { Text(stringResource(R.string.cancel)) } }
+    )
+    if (adding) ClientEditor(null, { adding = false }) { client ->
+        store.update(store.directory.save(client))
+        select(client)
+        adding = false
+    }
 }

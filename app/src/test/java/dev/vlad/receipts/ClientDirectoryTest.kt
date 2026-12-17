@@ -4,19 +4,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ClientDirectoryTest {
-    @Test fun suggestsOnlyOrLastUsedClientAndFollowsAddressEdits() {
+    @Test fun selectionSurvivesReloadAndFollowsAddressEdits() {
         val one = Client("Test", "one@example.com")
         val two = Client("Second", "two@example.com")
         val three = Client("Third", "three@example.com")
         val directory = ClientDirectory().save(one)
-        assertEquals(one, directory.suggested)
+        assertEquals(one, directory.selected)
         val many = directory.save(two).save(three)
-        assertNull(many.suggested)
-        val used = ClientDirectory.decode(many.copy(lastId = two.id).encode())
-        assertEquals(two, used.suggested)
-        assertEquals("new@example.com", used.save(two.copy(email = "new@example.com")).suggested?.email)
-        assertNull(used.delete(two.id).suggested)
-        assertNull(used.delete(two.id).lastId)
+        assertNull(many.selected)
+        val used = ClientDirectory.decode(many.select(two.id).encode())
+        assertEquals(two, used.selected)
+        assertEquals("new@example.com", used.save(two.copy(email = "new@example.com")).selected?.email)
+        assertEquals(one, ClientDirectory.decode(used.select(one.id).encode()).selected)
+        assertNull(used.delete(two.id).selected)
+        assertNull(used.delete(two.id).selectedId)
+    }
+
+    @Test fun keepsLastRecipientOnUpgradeAndRejectsUnknownSelection() {
+        val old = """{"clients":[{"name":"A","email":"a@example.com","id":"a"},
+            {"name":"B","email":"b@example.com","id":"b"}],"lastId":"b"}"""
+        val directory = ClientDirectory.decode(old)
+        assertEquals("b", directory.selected?.id)
+        assertThrows(IllegalArgumentException::class.java) { directory.select("unknown") }
     }
 
     @Test fun extractsOnlyAddressesFromOldPresets() {

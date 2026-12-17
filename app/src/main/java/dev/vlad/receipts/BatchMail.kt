@@ -7,8 +7,6 @@ import android.content.Intent
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -69,7 +67,7 @@ internal fun BatchMailScreen(series: ReceiptSeries, close: () -> Unit) {
     val cache = File(context.cacheDir, "mail")
     val store = rememberClientStore()
     val directory = store.directory
-    var selectedId by rememberSaveable { mutableStateOf(directory.suggested?.id) }
+    var selectedId by rememberSaveable { mutableStateOf(directory.selected?.id) }
     var type by rememberSaveable { mutableStateOf("") }
     val client = directory.clients.find { it.id == selectedId }
     val fields = if (client != null && type.isNotBlank()) MailFields(client, type) else null
@@ -97,7 +95,6 @@ internal fun BatchMailScreen(series: ReceiptSeries, close: () -> Unit) {
             !file.isFile -> R.string.mail_missing
             else -> try {
                 context.startActivity(gmailIntent(context, series, details, file, index + 1, archives.size))
-                if (directory.lastId != details.client.id) store.update(directory.copy(lastId = details.client.id))
                 if (index !in opened) opened = opened + index
                 0
             } catch (_: ActivityNotFoundException) {
@@ -183,44 +180,5 @@ internal fun BatchMailScreen(series: ReceiptSeries, close: () -> Unit) {
                 Secondary(stringResource(R.string.mail_edit), { archives = emptyList(); error = 0 }, Symbol.Edit)
             }
         }
-    }
-}
-
-@Composable
-private fun ClientPicker(store: ClientStore, selected: Client?, enabled: Boolean, select: (Client) -> Unit) {
-    var choosing by rememberSaveable { mutableStateOf(false) }
-    var adding by rememberSaveable { mutableStateOf(false) }
-    val clients = store.directory.clients
-    if (selected == null) {
-        OutlinedButton({ if (clients.isEmpty()) adding = true else choosing = true },
-            Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = enabled) {
-            Glyph(Symbol.Client)
-            Spacer(Modifier.width(10.dp))
-            Text(stringResource(if (clients.isEmpty()) R.string.add_client else R.string.select_client))
-        }
-    } else {
-        ClientRow(selected, { choosing = true }, enabled) { Glyph(Symbol.Forward, color = Pine) }
-    }
-    if (choosing) AlertDialog(
-        onDismissRequest = { choosing = false },
-        title = { Text(stringResource(R.string.select_client)) },
-        text = {
-            LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(clients, key = { it.id }) { client ->
-                    ClientRow(client, { select(client); choosing = false }) {
-                        if (client.id == selected?.id) Glyph(Symbol.Check, color = Pine)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton({ choosing = false; adding = true }) { Text(stringResource(R.string.add_client)) }
-        },
-        dismissButton = { TextButton({ choosing = false }) { Text(stringResource(R.string.cancel)) } }
-    )
-    if (adding) ClientEditor(null, { adding = false }) { client ->
-        store.update(store.directory.save(client))
-        select(client)
-        adding = false
     }
 }

@@ -3,12 +3,21 @@ package dev.vlad.receipts
 import com.google.gson.Gson
 import com.google.gson.JsonParseException
 import com.google.gson.JsonParser
+import com.google.gson.annotations.SerializedName
 import java.util.UUID
 
 internal data class Client(val name: String, val email: String, val id: String = UUID.randomUUID().toString())
 
-internal data class ClientDirectory(val clients: List<Client> = emptyList(), val lastId: String? = null) {
-    val suggested: Client? get() = clients.find { it.id == lastId } ?: clients.singleOrNull()
+internal data class ClientDirectory(
+    val clients: List<Client> = emptyList(),
+    @SerializedName(value = "selectedId", alternate = ["lastId"]) val selectedId: String? = null
+) {
+    val selected: Client? get() = clients.find { it.id == selectedId } ?: clients.singleOrNull()
+
+    fun select(id: String): ClientDirectory {
+        require(clients.any { it.id == id })
+        return copy(selectedId = id)
+    }
 
     fun save(client: Client): ClientDirectory {
         val clean = client.copy(name = client.name.trim(), email = client.email.trim())
@@ -17,7 +26,7 @@ internal data class ClientDirectory(val clients: List<Client> = emptyList(), val
         return copy(clients = updated.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }))
     }
 
-    fun delete(id: String) = copy(clients = clients.filterNot { it.id == id }, lastId = lastId?.takeUnless { it == id })
+    fun delete(id: String) = copy(clients = clients.filterNot { it.id == id }, selectedId = selectedId?.takeUnless { it == id })
 
     fun encode(): String = gson.toJson(this)
 
