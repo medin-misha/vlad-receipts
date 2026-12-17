@@ -1,7 +1,6 @@
 package dev.vlad.receipts
 
-import org.junit.Assert.assertArrayEquals
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.*
 import org.junit.Test
 
 class SafeCornersTest {
@@ -18,37 +17,53 @@ class SafeCornersTest {
         }
     }
 
-    @Test fun tiltedSideKeepsTheSameOutsideMarginAtBothEnds() {
-        val gray = receipt { y -> 200 - (y + 5) / 10 }
-        val box = requireNotNull(ReceiptDetector().find(gray, w, h))
-        // The slanted side runs from (200, 100) to (100, 1100). Offset all sides by 4.2 px.
-        assertArrayEquals(floatArrayOf(196.2f, 95.8f, 704.2f, 95.8f, 704.2f, 1104.2f, 95.36f, 1104.2f),
-            safeCorners(gray, w, h, box), .15f)
+    private fun corrected(gray: IntArray): ReceiptRectifier.Result {
+        val frame = IntArray(gray.size) { -0x1000000 or (gray[it] * 0x010101) }
+        return requireNotNull(ReceiptRectifier.correct(frame, w, h))
+    }
+
+    @Test fun tiltedSideKeepsTheOutsideMarginEvenAtAnUnexpectedBend() {
+        for (bend in listOf(0, 20)) {
+            val gray = receipt { y -> 200 - (y + 5) / 10 - if (y in 450..549) bend else 0 }
+            val result = corrected(gray)
+            assertFalse(result.padded)
+            assertTableMargin(result, 50)
+            val row = result.height / 2
+            val start = row * result.width
+            val first = (0 until result.width).first { (result.pixels[start + it] and 255) > 140 }
+            assertTrue("Unexpected margin $first", first in 15..18)
+        }
     }
 
     @Test fun unevenEdgeKeepsTheWholePaddedBox() {
-        val gray = receipt { y -> 200 + y % 47 }
-        val box = requireNotNull(ReceiptDetector().find(gray, w, h))
-        assertArrayEquals(floatArrayOf(159f, 59f, 741f, 59f, 741f, 1141f, 159f, 1141f),
-            safeCorners(gray, w, h, box), 0f)
+        val result = corrected(receipt { y -> 200 + y % 47 })
+        assertArrayEquals(floatArrayOf(185f, 85f, 715f, 85f, 715f, 1115f, 185f, 1115f),
+            result.corners, 0f)
+        assertTableMargin(result, 50)
     }
 
     @Test fun smallBulgeOutsideTheFittedLineIsPreserved() {
         val gray = receipt { y -> if (y in 450..549) 186 else 200 }
         val box = requireNotNull(ReceiptDetector().find(gray, w, h))
         assertNotNull(ReceiptCorners.find(gray, w, h, box))
-        assertArrayEquals(floatArrayOf(144f, 58f, 742f, 58f, 742f, 1142f, 144f, 1142f),
-            safeCorners(gray, w, h, box), 0f)
+        val result = corrected(gray)
+        assertArrayEquals(floatArrayOf(171f, 85f, 715f, 85f, 715f, 1115f, 171f, 1115f),
+            result.corners, 0f)
+        assertTableMargin(result, 50)
     }
 
-    @Test fun bothMarginsStopAtTheOuterPixelBoundaries() {
-        val box = ReceiptDetector.Paper(2, 3, 898, 1197)
-        val gray = IntArray(w * h) {
-            if (it % w in box.left until box.right && it / w in box.top until box.bottom) 232 else 50
-        }
-        val frame = floatArrayOf(0f, 0f, 900f, 0f, 900f, 1200f, 0f, 1200f)
-        assertArrayEquals(frame, safeCorners(gray, w, h, box), 0f)
-        gray.fill(232)
-        assertArrayEquals(frame, safeCorners(gray, w, h, box), 0f)
+    @Test fun eachMarginStopsAtItsOwnFrameBoundary() {
+        val box = ReceiptDetector.Paper(2, 3, 780, 1197)
+        assertEquals(ReceiptDetector.Paper(0, 0, 795, 1200), box.withMargin(w, h, w, h))
+    }
+}
+
+internal fun assertTableMargin(result: ReceiptRectifier.Result, table: Int) {
+    for (i in result.pixels.indices) {
+        val x = i % result.width
+        val y = i / result.width
+        if (x in 15 until result.width - 15 && y in 15 until result.height - 15) continue
+        val value = result.pixels[i] and 255
+        if (value != table) fail("Expected table $table at ($x, $y), got $value in ${result.width} × ${result.height}")
     }
 }

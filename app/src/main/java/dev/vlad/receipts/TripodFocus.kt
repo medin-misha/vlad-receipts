@@ -42,8 +42,11 @@ internal class TripodFrame private constructor(
             var count = 0
             var nx = 0
             var ny = 0
-            for (y in box.top + dy until box.bottom - dy step 2) {
-                for (x in box.left + dx until box.right - dx step 2) {
+            // Sampling every other pixel can miss every horizontal stroke of
+            // evenly spaced small print. Dense sampling is cheap on a small slip.
+            val stride = if (box.compact && box.width * box.height <= 320 * 320) 1 else 2
+            for (y in box.top + dy until box.bottom - dy step stride) {
+                for (x in box.left + dx until box.right - dx step stride) {
                     val i = y * w + x
                     val value = gray[i]
                     light[value]++

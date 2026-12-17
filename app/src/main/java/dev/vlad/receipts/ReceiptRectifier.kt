@@ -1,10 +1,8 @@
 package dev.vlad.receipts
 
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /** Shared by Android and the desktop preview. Coordinates refer to pixel boundaries. */
 object ReceiptRectifier {
@@ -19,23 +17,11 @@ object ReceiptRectifier {
         require(width in 1..MAX_SIDE && height in 1..MAX_SIDE && pixels.size == width * height)
         val sample = luminance(pixels, width, height)
         val sheet = ReceiptDetector().find(sample.gray, sample.width, sample.height) ?: return null
-        val sx = width.toFloat() / sample.width
-        val sy = height.toFloat() / sample.height
-        val corners = ReceiptCorners.find(sample.gray, sample.width, sample.height, sheet)
-        if (corners != null) {
-            for (i in corners.indices step 2) {
-                corners[i] *= sx
-                corners[i + 1] *= sy
-            }
-            rectify(pixels, width, height, corners)?.let { return it }
-        }
-        // A curled edge may not be a line. Keep a margin and avoid warping it.
-        val pad = max(4, min(sheet.width, sheet.height) / 12)
-        val l = ((sheet.left - pad) * sx).coerceAtLeast(0f)
-        val t = ((sheet.top - pad) * sy).coerceAtLeast(0f)
-        val r = ((sheet.right + pad) * sx).coerceAtMost(width.toFloat())
-        val b = ((sheet.bottom + pad) * sy).coerceAtMost(height.toFloat())
-        return rectify(pixels, width, height, floatArrayOf(l,t, r,t, r,b, l,b))?.copy(padded = true)
+        val warp = safeCorners(sample.gray, sample.width, sample.height, sheet, width, height, MAX_SIDE)
+        if (warp != null) rectify(pixels, width, height, warp)?.let { return it }
+        val crop = sheet.withMargin(sample.width, sample.height, width, height)
+        return rectify(pixels, width, height, ReceiptWarp(crop.corners(), crop.width, crop.height))
+            ?.copy(padded = true)
     }
 
     private data class Sample(val gray: IntArray, val width: Int, val height: Int)
@@ -57,53 +43,28 @@ object ReceiptRectifier {
         return Sample(gray, w, h)
     }
 
-    internal fun rectify(pixels: IntArray, width: Int, height: Int, corners: FloatArray): Result? {
+    internal fun rectify(pixels: IntArray, width: Int, height: Int, warp: ReceiptWarp): Result? {
+        val corners = warp.corners
         if (corners.size != 8 || corners.any { !it.isFinite() }) return null
-        val p = DoubleArray(8) { corners[it].toDouble() }
-        for (i in p.indices step 2) {
-            if (p[i] !in 0.0..width.toDouble() || p[i + 1] !in 0.0..height.toDouble()) return null
+        for (i in corners.indices step 2) {
+            if (corners[i] !in 0f..width.toFloat() || corners[i + 1] !in 0f..height.toFloat()) return null
         }
-        fun edge(i: Int, j: Int) = hypot(p[i] - p[j], p[i + 1] - p[j + 1])
-        val top = edge(0, 2)
-        val bottom = edge(6, 4)
-        val left = edge(0, 6)
-        val right = edge(2, 4)
-        if (minOf(top, bottom, left, right) < 16) return null
-
-        // Estimate proportions from both sides of the sheet, preserving the longer edge's detail.
-        val w = sqrt(top * bottom)
-        val h = sqrt(left * right)
-        val scale = min(MAX_SIDE.toDouble(), maxOf(top, bottom, left, right)) / max(w, h)
-        val outW = (w * scale).roundToInt()
-        val outH = (h * scale).roundToInt()
-
-        // Inverse homography: map each destination pixel centre to the quadrilateral.
-        val dx1 = p[2] - p[4]
-        val dx2 = p[6] - p[4]
-        val dx3 = p[0] - p[2] + p[4] - p[6]
-        val dy1 = p[3] - p[5]
-        val dy2 = p[7] - p[5]
-        val dy3 = p[1] - p[3] + p[5] - p[7]
-        val det = dx1 * dy2 - dx2 * dy1
-        if (det >= -1e-6) return null
-        val g = (dx3 * dy2 - dx2 * dy3) / det
-        val k = (dx1 * dy3 - dx3 * dy1) / det
-        if (minOf(1 + g, 1 + k, 1 + g + k) <= .1) return null
-        val a = p[2] * (1 + g) - p[0]
-        val b = p[6] * (1 + k) - p[0]
-        val d = p[3] * (1 + g) - p[1]
-        val e = p[7] * (1 + k) - p[1]
+        val outW = warp.width
+        val outH = warp.height
+        if (outW !in 16..MAX_SIDE || outH !in 16..MAX_SIDE) return null
+        val projection = Projection(corners)
+        if (!projection.valid) return null
         val output = IntArray(outW * outH)
         for (row in 0 until outH) {
             val v = (row + .5) / outH
-            val x0 = b * v + p[0]
-            val y0 = e * v + p[1]
-            val divisor = 1 + k * v
+            val x0 = projection.b * v + projection.x0
+            val y0 = projection.e * v + projection.y0
+            val divisor = 1 + projection.k * v
             for (col in 0 until outW) {
                 val u = (col + .5) / outW
-                val factor = 1 / (divisor + g * u)
+                val factor = 1 / (divisor + projection.g * u)
                 output[row * outW + col] = sampleColor(pixels, width, height,
-                    (x0 + a * u) * factor - .5, (y0 + d * u) * factor - .5)
+                    (x0 + projection.a * u) * factor - .5, (y0 + projection.d * u) * factor - .5)
             }
         }
         val checked = luminance(output, outW, outH)

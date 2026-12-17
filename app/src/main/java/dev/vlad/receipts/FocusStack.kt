@@ -32,7 +32,7 @@ internal fun stackFocus(first: Bitmap, second: Bitmap): Bitmap? {
             a.get(y, 0, line) == w && blankPaper(line) &&
                 b.get(y, 0, line) == w && blankPaper(line)
         } ?: return null
-        val top = focusWinner(a, b, 0, cut)
+        val top = focusWinner(a, b, 0, cut) ?: return null
         if (top == 0 || focusWinner(a, b, cut, h) != -top) return null
 
         val upper = if (top > 0) first else second
@@ -64,21 +64,22 @@ internal fun blankPaper(line: ByteArray): Boolean {
     return (left..right).all { gray(it) >= paper - 24 }
 }
 
-internal fun focusGap(height: Int, blank: (Int) -> Boolean): Int? {
+internal fun focusGap(height: Int, center: Int = height / 2, blank: (Int) -> Boolean): Int? {
     val radius = maxOf(3, height / 640)
     var run = 0
     var best: Int? = null
-    for (y in height / 3 until height * 2 / 3) {
+    for (y in center - height / 6 until center + height / 6) {
         run = if (blank(y)) run + 1 else 0
         val cut = y + 1 - radius
-        if (run >= 2 * radius && (best == null || abs(cut - height / 2) < abs(best - height / 2))) {
+        if (run >= 2 * radius && (best == null || abs(cut - center) < abs(best - center))) {
             best = cut
         }
     }
     return best
 }
 
-private fun focusWinner(a: Mat, b: Mat, start: Int, end: Int): Int {
+/** Null means the print could not be matched. Zero means no decisive improvement. */
+internal fun focusWinner(a: Mat, b: Mat, start: Int, end: Int, sigma: Double = 2.0): Int? {
     val columns = maxOf(1, a.cols() / 160)
     val rows = maxOf(2, (end - start) / 160)
     val scratch = ArrayList<Mat>(3)
@@ -90,7 +91,7 @@ private fun focusWinner(a: Mat, b: Mat, start: Int, end: Int): Int {
         val softA = buffer()
         val softB = buffer()
         val correlation = buffer()
-        val kernel = Size(13.0, 13.0)
+        val kernel = Size(6 * sigma + 1, 6 * sigma + 1)
         for (row in 0 until rows) for (col in 0 until columns) {
             fun Mat.tile() = submat(start + row * (end - start) / rows,
                 start + (row + 1) * (end - start) / rows,
@@ -101,14 +102,14 @@ private fun focusWinner(a: Mat, b: Mat, start: Int, end: Int): Int {
                 y = b.tile()
                 // Compare at zero displacement. A changed price can occupy only a few
                 // pixels, so also bound the worst local residual after smoothing.
-                Imgproc.GaussianBlur(x, softA, kernel, 2.0)
-                Imgproc.GaussianBlur(y, softB, kernel, 2.0)
-                if (Core.norm(softA, softB, Core.NORM_INF) > 24) return 0
+                Imgproc.GaussianBlur(x, softA, kernel, sigma)
+                Imgproc.GaussianBlur(y, softB, kernel, sigma)
+                if (Core.norm(softA, softB, Core.NORM_INF) > 24) return null
                 val first = score(x)
                 val second = score(y)
                 if (maxOf(first, second) == 0.0) continue
                 Imgproc.matchTemplate(softA, softB, correlation, Imgproc.TM_CCOEFF_NORMED)
-                if (!votes.add(row, first, second, correlation[0, 0][0])) return 0
+                if (!votes.add(row, first, second, correlation[0, 0][0])) return null
             } finally {
                 x.release()
                 y?.release()

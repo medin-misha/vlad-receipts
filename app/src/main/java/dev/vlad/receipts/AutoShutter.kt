@@ -44,10 +44,16 @@ internal class AutoShutter(
 ) {
     enum class State { SEARCHING, REPOSITION, STEADY, FOCUSING, EXPOSURE, CAPTURE, WAITING, REMOVED }
 
+    enum class Wait { MOTION, OUTLINE, TIMEOUT, LIGHT, LIGHT_LOCK, SETTLING }
+    var waitingFor: Wait? = null
+        private set
+    val lightLevel get() = exposure.level
+
     private val motion = ReceiptMotion()
     private val stability = StabilityWindow()
     private val exposure = ExposureWindow()
     private var searchingSince = -1L
+    private var clippedSince = -1L
     private var trackingSince = -1L
     private var previousTime = -1L
     private var emptySince = -1L
@@ -63,6 +69,7 @@ internal class AutoShutter(
         exposure.reset()
         focus = null
         searchingSince = -1L
+        clippedSince = -1L
         trackingSince = -1L
         breathingSince = -1L
     }
@@ -98,11 +105,15 @@ internal class AutoShutter(
         gray: IntArray, w: Int, h: Int, seen: ReceiptDetector.Observation, now: Long,
         lens: LensReading = LensReading.UNKNOWN
     ): State {
+        waitingFor = null
         if (captured != null) return State.WAITING
         val continuous = previousTime >= 0 && now - previousTime in 1..400
         previousTime = now
         if (!continuous) reset()
         val box = seen.box
+        // Time spent looking for focus is not evidence that the paper is cut.
+        if (!seen.clipped || box != null) clippedSince = -1L
+        else if (clippedSince < 0) clippedSince = now
         if (previous != null) {
             if (seen.visible || seen.printed || !continuous) emptySince = -1L
             if (!seen.visible && !seen.printed && emptySince < 0) emptySince = now
@@ -130,8 +141,8 @@ internal class AutoShutter(
                 return State.SEARCHING
             }
             val status = search(gray, w, h, box, now, State.SEARCHING)
-            if (seen.visible && !seen.clipped && now - searchingSince >= 600) fixedLight?.recover()
-            return if (seen.clipped && box == null && now - searchingSince >= 1_200)
+            if (seen.visible && now - searchingSince >= 600) fixedLight?.recover()
+            return if (clippedSince >= 0 && now - clippedSince >= 1_200)
                 State.REPOSITION else status
         }
         if (trackingSince < 0) trackingSince = now
@@ -140,6 +151,7 @@ internal class AutoShutter(
         val verified = request?.reused == true && lens.locked && lens.moving != true
         val stableLongEnough = stability.ready(now, steady, tripod = verified)
         if (!steady) {
+            waitingFor = if (motion.outlineChanged) Wait.OUTLINE else Wait.MOTION
             exposure.reset()
             if (keepPending(now)) return State.FOCUSING
             if (request?.pass != FocusPass.SEARCH) focus = null
@@ -159,6 +171,7 @@ internal class AutoShutter(
         if (request == null || request.pass == FocusPass.SEARCH) return start(FocusPass.TEXT, avoid)
         val age = now - request.started
         if (age > 4_500) {
+            waitingFor = Wait.TIMEOUT
             reset()
             return State.STEADY
         }
@@ -187,9 +200,19 @@ internal class AutoShutter(
             }
         }
 
-        val lightStable = exposure.stable(gray, w, box)
-        if (fixedLight?.ready(exposure, lightStable, now, lens.ae, lens.awb) == false ||
-            !lightStable || !stableLongEnough) return State.EXPOSURE
+        // Avoid restarting AF every 4.5 s under flickering light. Only a
+        // stationary compact sheet with fresh sharp print can use this path.
+        val allowFlicker = age >= 1_200 && stableLongEnough && box.compact &&
+            request.result == FocusResult.SUCCESS && measure() != null
+        val lightStable = exposure.stable(gray, w, box, allowFlicker = allowFlicker)
+        val lockReady = fixedLight?.ready(exposure, lightStable, now, lens.ae, lens.awb) != false
+        waitingFor = when {
+            !lightStable -> Wait.LIGHT
+            !lockReady -> Wait.LIGHT_LOCK
+            !stableLongEnough -> Wait.SETTLING
+            else -> null
+        }
+        if (waitingFor != null) return State.EXPOSURE
 
         val finalFrame = measure()
         if (request.reused) {

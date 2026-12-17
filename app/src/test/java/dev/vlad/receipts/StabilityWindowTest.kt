@@ -39,12 +39,19 @@ class StabilityWindowTest {
         assertFalse(window.ready(450, true))
     }
 
-    @Test fun confirmedTripodNeedsThreeHundredMillisecondsOfDenseSamples() {
+    @Test fun confirmedTripodNeeds180msOfDenseSamples() {
         assertFalse(window.ready(0, false))
-        for (t in listOf(60L, 120L, 180L, 240L, 299L)) assertFalse(window.ready(t, true, tripod = true))
-        assertTrue(window.ready(300, true, tripod = true))
-        assertFalse(window.ready(360, true, tripod = false))
+        for (t in listOf(60L, 120L, 179L)) assertFalse(window.ready(t, true, tripod = true))
+        assertTrue(window.ready(180, true, tripod = true))
+        assertFalse(window.ready(240, true, tripod = false))
         assertTrue(window.ready(450, true))
+    }
+
+    @Test fun singlePairAt180msIsTooSparseEvenOnTripod() {
+        assertFalse(window.ready(0, false))
+        assertFalse(window.ready(180, true, tripod = true))
+        assertFalse(window.ready(270, true, tripod = true))
+        assertTrue(window.ready(360, true, tripod = true))
     }
 
     @Test fun sparsePreviewUsesNormalWindowEvenOnTripod() {

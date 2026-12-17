@@ -66,7 +66,10 @@ class ReceiptStore(private val resolver: ContentResolver) {
         }
     }
 
-    fun save(bitmap: Bitmap, automatic: Boolean = false, onPublished: (Uri) -> Unit = {}): Uri {
+    suspend fun save(
+        bitmap: Bitmap, automatic: Boolean = false, beforePublish: suspend () -> Unit = {},
+        onPublished: (Uri) -> Unit = {}
+    ): Uri {
         val values = ContentValues().apply {
             put(MediaColumns.DISPLAY_NAME, "Receipt_${LocalDateTime.now().format(stamp)}.pdf")
             put(MediaColumns.MIME_TYPE, "application/pdf")
@@ -79,12 +82,14 @@ class ReceiptStore(private val resolver: ContentResolver) {
                 // A fallback after a partial encode must truncate the still-pending file.
                 checkNotNull(resolver.openOutputStream(uri, "wt"))
             }
+            // Keep the row invisible until OCR and the duplicate check have passed.
+            beforePublish()
             val ready = ContentValues().apply { put(MediaColumns.IS_PENDING, 0) }
             check(resolver.update(uri, ready, null, null) == 1)
             onPublished(uri)
             return uri
-        } catch (error: Exception) {
-            runCatching { resolver.delete(uri, null, null) }
+        } catch (error: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }.onFailure { error.addSuppressed(it) }
             throw error
         }
     }

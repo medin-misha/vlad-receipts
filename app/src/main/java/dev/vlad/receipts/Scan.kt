@@ -10,6 +10,8 @@ import kotlin.math.roundToInt
 
 data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean, val score: Double = 0.0) {
     // Only the live burst retains an OCR sample. Copies for the editor never inherit it.
+    internal var refocus: List<FocusTarget> = emptyList()
+    internal var rectified = false
     internal var analysis: TextSample? = null
 
     internal fun takeAnalysis(): TextSample? = analysis.also { analysis = null }
@@ -30,13 +32,17 @@ data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean
     }
 
     companion object {
-        internal fun bitmap(source: ImageDecoder.Source, maxSide: Int, native: Boolean = false): Bitmap =
+        internal fun bitmap(
+            source: ImageDecoder.Source, maxSide: Int, native: Boolean = false,
+            limitSide: (Int) -> Int = { it }
+        ): Bitmap =
             ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 val size = info.size
+                val longer = max(size.width, size.height)
                 val limit = if (native) captureSide(size.width, size.height, Runtime.getRuntime().maxMemory())
-                    else maxSide
-                val scale = limit.toFloat() / max(size.width, size.height)
+                    else minOf(maxSide, longer)
+                val scale = limitSide(limit).toFloat() / longer
                 if (scale < 1) decoder.setTargetSize(
                     (size.width * scale).roundToInt().coerceAtLeast(1),
                     (size.height * scale).roundToInt().coerceAtLeast(1)
@@ -50,8 +56,11 @@ data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean
             val native = automatic && OpenCvRuntime.available
             val bitmap = bitmap(source, ReceiptRectifier.MAX_SIDE, native)
             if (!automatic) return Scan(bitmap, inspect(bitmap), fromCamera)
+            return processAutomatic(bitmap, fromCamera, retainAnalysis)
+        }
 
-            if (native) return automaticScan(bitmap, retainAnalysis = retainAnalysis)
+        internal fun processAutomatic(bitmap: Bitmap, fromCamera: Boolean, retainAnalysis: Boolean): Scan {
+            if (OpenCvRuntime.available) return automaticScan(bitmap, retainAnalysis = retainAnalysis)
 
             val w = bitmap.width
             val h = bitmap.height

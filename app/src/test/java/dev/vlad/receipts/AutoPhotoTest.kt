@@ -56,6 +56,255 @@ class AutoPhotoTest {
         assertNotNull(detector.find(rotated, h, w))
     }
 
+    private fun smallSlip(width: Int, height: Int, left: Int = 140, print: Boolean = true) =
+        IntArray(w * h) {
+            val col = it % w - left
+            val row = it / w - 190
+            val x = if (width > height) row else col
+            val y = if (width > height) width - 1 - col else row
+            when {
+                col !in 0 until width || row !in 0 until height -> 65
+                print && x in 3 until minOf(width, height) - 3 && x % 5 == 0 && y % 10 in 4..6 -> 38
+                else -> 225
+            }
+        }
+
+    // Horizontal print independent of the shape of the paper. Short tickets can
+    // have just a merchant, date and total, with generous unprinted margins.
+    private fun ticket(width: Int, height: Int, rows: Int = 3, left: Int = 110,
+                       halo: Int = 55, ink: Int = 42) = IntArray(w * h) {
+        val x = it % w - left
+        val y = it / w - 180
+        val line = (y - height / 4) / 10
+        when {
+            x !in 0 until width || y !in 0 until height ->
+                if (it % w in 45..315 && it / w in 75..405) halo else 55
+            y >= height / 4 && line in 0 until rows && (y - height / 4) % 10 < 4 &&
+                x in 9 + line * 3 until width - 8 && (x + line) % 6 < 2 -> ink
+            else -> 222
+        }
+    }
+
+    @Test fun compactTicketsFocusAndFireOnceInBothSensorOrientations() {
+        for ((width, height) in listOf(96 to 96, 114 to 72, 78 to 130, 64 to 60)) {
+            val frame = ticket(width, height)
+            val rotated = IntArray(frame.size) { frame[(h - 1 - it % h) * w + it / h] }
+            for ((gray, stride) in listOf(frame to w, rotated to h)) {
+                val rows = gray.size / stride
+                val seen = detector.observe(gray, stride, rows)
+                val box = requireNotNull(seen.box)
+                assertTrue("$width x $height, stride $stride", seen.printed)
+                assertEquals(width * height, box.width * box.height)
+                val gate = AutoShutter()
+                fun step(t: Long) = gate.update(gray, stride, rows, seen, t)
+                assertEquals(State.STEADY, step(0))
+                assertEquals(State.FOCUSING, step(150))
+                val request = requireNotNull(gate.focus)
+                assertEquals(FocusPass.TEXT, request.pass)
+                assertTrue((request.target.x * stride).toInt() in box.left until box.right)
+                assertTrue((request.target.y * rows).toInt() in box.top until box.bottom)
+                request.result = FocusResult.SUCCESS
+                assertEquals(State.EXPOSURE, step(300))
+                assertEquals(State.EXPOSURE, step(450))
+                assertEquals(State.CAPTURE, step(600))
+                val waiting = AutoShutter(requireNotNull(gate.captured))
+                assertEquals(State.WAITING, waiting.update(gray, stride, rows, seen, 750))
+            }
+        }
+    }
+
+    @Test fun compactPaperIsSeparatedFromTheBrighterPoolOfTorchLight() {
+        for (halo in listOf(135, 205)) {
+            for ((width, height) in listOf(100 to 78, 150 to 138)) {
+                val frame = ticket(width, height, rows = 5, halo = halo)
+                val box = ReceiptDetector.Paper(110, 180, 110 + width, 180 + height)
+                assertEquals(box, detector.find(frame, w, h))
+                assertEquals(State.CAPTURE, capture(AutoShutter(), frame, 0))
+            }
+        }
+    }
+
+    private fun edgeLight(level: Int, left: Int = 110, rows: Int = 3): IntArray {
+        val frame = ticket(100, 78, left = left, rows = rows)
+        for (y in 75..405) for (x in 0 until w) {
+            if (frame[y * w + x] == 55) frame[y * w + x] = level
+        }
+        return frame
+    }
+
+    @Test fun torchLightReachingBothEdgesDoesNotResetFocusOnACompleteTicket() {
+        val gate = AutoShutter()
+        val box = ReceiptDetector.Paper(110, 180, 210, 258)
+        for ((i, frame) in listOf(ticket(100, 78), edgeLight(160), edgeLight(205),
+            ticket(100, 78, halo = 160), edgeLight(192)).withIndex()) {
+            val seen = detector.observe(frame, w, h)
+            assertFalse(seen.clipped)
+            assertTrue(seen.printed)
+            assertEquals(box, seen.box)
+            val state = gate.update(frame, w, h, seen, i * 150L)
+            if (i == 1) requireNotNull(gate.focus).result = FocusResult.SUCCESS
+            if (i == 4) assertEquals(State.CAPTURE, state)
+        }
+    }
+
+    @Test fun noisyTableAtTheEdgeStillRevealsAllFourTicketEdges() {
+        val frame = edgeLight(160)
+        val random = java.util.Random(27)
+        for (i in frame.indices) frame[i] += (random.nextGaussian() * 6).toInt()
+        assertEquals(ReceiptDetector.Paper(110, 180, 210, 258), detector.find(frame, w, h))
+    }
+
+    private fun litRoll(level: Int, top: Int = 36, print: Boolean = true) =
+        image(top = top, print = print).also { frame ->
+            for (y in 92..388) for (x in 0 until w) {
+                if (frame[y * w + x] == 65) frame[y * w + x] = level
+            }
+        }
+
+    @Test fun completeRollSurvivesSideLightingAndThinReflectionsInBothOrientations() {
+        val whiteLine = image()
+        for (x in 0 until 75) whiteLine[235 * w + x] = 225
+        val reflection = image()
+        for (y in 235..241) for (x in 285 until w) reflection[y * w + x] = 190
+        for (frame in listOf(whiteLine, reflection, litRoll(185), litRoll(205))) {
+            val rotated = IntArray(frame.size) { frame[(h - 1 - it % h) * w + it / h] }
+            assertEquals(ReceiptDetector.Paper(75, 36, 285, 444), detector.find(frame, w, h))
+            assertNull(detector.clippedSheet)
+            assertEquals(ReceiptDetector.Paper(36, 75, 444, 285), detector.find(rotated, h, w))
+            assertEquals(State.CAPTURE, capture(AutoShutter(), frame, 0))
+        }
+    }
+
+    @Test fun torchOnNoisyTableKeepsShadedEndsOfLongRoll() {
+        val frame = litRoll(185)
+        val random = java.util.Random(27)
+        for (i in frame.indices) {
+            if (frame[i] == 225) frame[i] -= 24 * kotlin.math.abs(i / w - 240) / 204
+            frame[i] += (random.nextGaussian() * 4).toInt()
+        }
+        assertEquals(ReceiptDetector.Paper(75, 36, 285, 444), detector.find(frame, w, h))
+    }
+
+    @Test fun brighterRollCannotHideCutEdgesOrAPriceColumnOnDarkerPaper() {
+        val prices = litRoll(185)
+        for (y in 120..350) for (x in 300..350) {
+            if (y % 25 < 9 && x % 7 in 1..3) prices[y * w + x] = 42
+        }
+        for (frame in listOf(prices, litRoll(185, top = -20), litRoll(185, top = 92),
+            litRoll(185, print = false), image(left = 1), image(left = 150))) {
+            val seen = detector.observe(frame, w, h)
+            assertTrue(seen.clipped)
+            assertFalse(seen.printed)
+        }
+    }
+
+    @Test fun pulsingCompactOutlineCannotRestartFocusOnStationaryText() {
+        val gate = AutoShutter()
+        val frame = ticket(100, 78)
+        val seen = detector.observe(frame, w, h)
+        val expanded = seen.copy(box = ReceiptDetector.Paper(105, 175, 215, 263))
+        for (i in 0..6) {
+            val state = gate.update(frame, w, h, if (i % 3 == 2) expanded else seen, i * 90L)
+            if (i == 1) requireNotNull(gate.focus).result = FocusResult.SUCCESS
+            if (state == State.CAPTURE) break
+        }
+        assertNotNull(gate.captured)
+    }
+
+    @Test fun movingTextInsideAnExpandingOutlineStillCancelsFocus() {
+        val gate = AutoShutter()
+        val frame = ticket(100, 78)
+        feed(gate, frame, 0)
+        feed(gate, frame, 150)
+        requireNotNull(gate.focus).result = FocusResult.SUCCESS
+        val expanded = ReceiptDetector.Observation(ReceiptDetector.Paper(105, 175, 215, 263), true, true)
+        val moved = ticket(100, 78, left = 113)
+        assertEquals(State.STEADY, gate.update(moved, w, h, expanded, 300))
+        assertNull(gate.focus)
+    }
+
+    @Test fun repeatingExposureOnSharpCompactTextCanSettleWithoutRestartingFocus() {
+        val frame = ticket(150, 128, rows = 7)
+        val gate = AutoShutter()
+        val darker = IntArray(frame.size) { frame[it] - 12 }
+        feed(gate, frame, 0)
+        feed(gate, frame, 150)
+        val request = requireNotNull(gate.focus)
+        request.result = FocusResult.SUCCESS
+        for (i in 2..8) {
+            assertEquals(State.EXPOSURE, feed(gate, if (i % 2 == 0) frame else darker, i * 150L))
+        }
+        assertEquals(State.CAPTURE, feed(gate, darker, 1350))
+        assertSame(request, gate.focus)
+    }
+
+    @Test fun aBrighterCenterNeverOverridesRealClippingOrOtherPrintedRows() {
+        val outsidePrint = edgeLight(165)
+        for (y in 145..158) for (x in 135..255) {
+            if (x % 6 < 3) outsidePrint[y * w + x] = 45
+        }
+        for (frame in listOf(outsidePrint, edgeLight(165, left = 0), edgeLight(165, left = 279),
+            edgeLight(165, rows = 0))) {
+            val gate = AutoShutter()
+            for (t in 0L..1800L step 150) {
+                assertNotEquals(State.CAPTURE, feed(gate, frame, t))
+                gate.focus?.result = FocusResult.SUCCESS
+            }
+            assertNull(gate.captured)
+        }
+    }
+
+    @Test fun brighterPatchCannotRemoveOtherItemsFromALargeSheet() {
+        val frame = ticket(100, 78, rows = 5, halo = 170)
+        for (y in 100..380) for (x in 65..101) {
+            if (y % 20 < 7 && x % 6 < 2) frame[y * w + x] = 38
+        }
+        assertEquals(ReceiptDetector.Paper(45, 75, 316, 406), detector.find(frame, w, h))
+    }
+
+    @Test fun compactPaperStillNeedsUncutEdgesAndRepeatedInk() {
+        for (frame in listOf(ticket(96, 80, rows = 0), ticket(96, 80, rows = 2),
+            ticket(96, 80, left = 0), ticket(96, 80, ink = 212), ticket(39, 39))) {
+            val gate = AutoShutter()
+            for (t in 0L..1500L step 150) {
+                assertNotEquals(State.CAPTURE, feed(gate, frame, t))
+                gate.focus?.result = FocusResult.SUCCESS
+            }
+            assertNull(gate.captured)
+        }
+    }
+
+    @Test fun smallPrintedReceiptsTriggerAfterFocusInEitherOrientation() {
+        // 72 px is 15% of the long edge. The first slip covers less than 2% of the frame.
+        for (frame in listOf(smallSlip(32, 72), smallSlip(90, 96), smallSlip(72, 32))) {
+            assertNotNull(detector.find(frame, w, h))
+            assertEquals(State.CAPTURE, capture(AutoShutter(), frame, 0))
+        }
+    }
+
+    @Test fun smallSlipStillRequiresAreaLengthPrintAndUncutEdges() {
+        assertNull(detector.find(smallSlip(20, 72), w, h))
+        // Below 15% only compact paper can pass, and it still needs 12%.
+        assertNull(detector.find(smallSlip(39, 71), w, h))
+        assertNotNull(detector.find(smallSlip(50, 71), w, h))
+        assertNull(detector.find(smallSlip(50, 57), w, h))
+        assertNotNull(detector.find(smallSlip(50, 58), w, h))
+        val blank = detector.observe(smallSlip(32, 72, print = false), w, h)
+        assertTrue(blank.visible)
+        assertFalse(blank.printed)
+        val clipped = detector.observe(smallSlip(32, 72, left = -2), w, h)
+        assertTrue(clipped.clipped)
+        assertFalse(clipped.printed)
+    }
+
+    @Test fun brighterCenterOfDarkTableDoesNotHideSmallSlip() {
+        val frame = smallSlip(32, 72)
+        for (y in 90 until 390) for (x in 60 until 300) {
+            if (frame[y * w + x] == 65) frame[y * w + x] = 90
+        }
+        assertEquals(ReceiptDetector.Paper(140, 190, 172, 262), detector.find(frame, w, h))
+    }
+
     @Test fun textWithoutContourCanTriggerOcrAndPreventsDuplicates() {
         val frame = image(background = 225)
         assertNull(detector.find(frame, w, h))
@@ -161,6 +410,20 @@ class AutoPhotoTest {
         assertEquals(State.CAPTURE, capture(gate, image(), 1350))
     }
 
+    @Test fun warningRequiresContinuousClippingEvenAfterALongFocusSearch() {
+        val gate = AutoShutter()
+        val blank = image(print = false)
+        val cut = image(top = -20)
+        for (t in 0L..1500L step 150) feed(gate, blank, t)
+        assertNotEquals(State.REPOSITION, feed(gate, cut, 1650))
+        feed(gate, blank, 1800)
+        for (t in 1950L..3000L step 150) assertNotEquals(State.REPOSITION, feed(gate, cut, t))
+        assertEquals(State.REPOSITION, feed(gate, cut, 3150))
+        assertNotEquals(State.REPOSITION, feed(gate, cut, 3600))
+        assertNull(gate.captured)
+        assertEquals(State.CAPTURE, capture(gate, litRoll(185), 3750))
+    }
+
     @Test fun largeCloseUpWithOneStripOfTableDoesNotPassAsWholeReceipt() {
         val frame = IntArray(w * h) {
             val x = it % w
@@ -173,6 +436,97 @@ class AutoPhotoTest {
         }
         assertTrue(detector.observe(frame, w, h).clipped)
         assertTrue(detector.section(frame, w, h).printed)
+    }
+
+    @Test fun prefersCenteredPrintAndFocusOverTheFirstOrLastBrightPatch() {
+        val center = ReceiptDetector.Paper(140, 190, 220, 290)
+        for (print in listOf(true, false)) {
+            val frame = smallSlip(80, 100, print = print)
+            for (top in listOf(10, 360)) for (y in top until top + 110) for (x in 20..310) {
+                frame[y * w + x] = if (print && y % 12 < 4 && x % 6 < 2) 45 else 245
+            }
+            val rotated = IntArray(frame.size) { frame[(h - 1 - it % h) * w + it / h] }
+            assertEquals(center, detector.observe(frame, w, h).box)
+            assertEquals(ReceiptDetector.Paper(190, 140, 290, 220), detector.observe(rotated, h, w).box)
+        }
+    }
+
+    @Test fun brightWallDoesNotHideDimmerPaperOrCauseEdgeWarningsByItself() {
+        val wall = IntArray(w * h) { if (it / w < 82) 248 else 105 }
+        val empty = detector.observe(wall, w, h)
+        assertFalse(empty.clipped)
+        assertFalse(empty.visible)
+        assertFalse(empty.printed)
+        val frame = ticket(100, 78, rows = 5)
+        for (i in frame.indices) frame[i] = when (frame[i]) {
+            55 -> wall[i]
+            222 -> 164
+            else -> frame[i]
+        }
+        assertEquals(ReceiptDetector.Paper(110, 180, 210, 258), detector.find(frame, w, h))
+        assertNull(detector.clippedSheet)
+        assertEquals(State.CAPTURE, capture(AutoShutter(), frame, 0))
+    }
+
+    @Test fun centeredRollSurvivesTableEdgeAndSeparateWallInBothOrientations() {
+        // A lit band of wood joins the roll. An unrelated strip of wall
+        // touches the bottom of the frame, beyond the dark edge of the table.
+        val frame = IntArray(w * h) {
+            val y = it / w
+            val x = it % w - 112 - y / 22
+            when {
+                y >= 405 -> 246
+                y in 35..382 && x in 0..111 ->
+                    if (y % 18 < 6 && x in 8..104 && x % 7 in 1..3) 50 else 210
+                y in 170..280 -> 185
+                else -> 80
+            }
+        }
+        val rotated = IntArray(frame.size) { frame[(h - 1 - it % h) * w + it / h] }
+        assertEquals(ReceiptDetector.Paper(113, 35, 241, 383), detector.find(frame, w, h))
+        assertNull(detector.clippedSheet)
+        assertEquals(ReceiptDetector.Paper(97, 113, 445, 241), detector.find(rotated, h, w))
+        assertEquals(State.CAPTURE, capture(AutoShutter(), frame, 0))
+    }
+
+    @Test fun grainOutsideTiltedRollDoesNotHideItsShadedEnds() {
+        val width = 591
+        val height = 1280
+        for (wall in listOf(140, 248)) {
+            val random = java.util.Random(42)
+            val frame = IntArray(width * height) {
+                val x = it % width
+                val y = it / width
+                val u = x - 178 - y / 23
+                val v = y - 110 + x / 19
+                val d = (y - 570) / 530.0
+                val paper = u in 0..184 && v in 0..926
+                val light = when {
+                    paper && v % 25 < 8 && u in 16..164 && u % 10 < 3 -> 65.0
+                    paper -> 226 - 37 * d * d
+                    y > 1090 - x / 18 -> wall.toDouble()
+                    else -> 185 - 95 * d * d - 10.0 * x / width
+                }
+                (light + random.nextGaussian() * (if (paper) 3 else 10)).toInt().coerceIn(0, 255)
+            }
+            val seen = detector.observe(frame, width, height)
+            assertTrue(seen.printed)
+            assertFalse(seen.clipped)
+            val box = requireNotNull(seen.box)
+            assertTrue("$box", box.left in 180..184 && box.top in 89..93)
+            assertTrue("$box", box.right in 405..409 && box.bottom in 1024..1028)
+        }
+    }
+
+    @Test fun peripheralTicketWorksAloneButCannotOverrideAClippedCentralRoll() {
+        val frame = image(top = -22)
+        val side = smallSlip(48, 96, left = 10)
+        assertEquals(ReceiptDetector.Paper(10, 190, 58, 286), detector.find(side, w, h))
+        for (i in frame.indices) if (side[i] != 65) frame[i] = side[i]
+        val seen = detector.observe(frame, w, h)
+        assertTrue(seen.clipped)
+        assertFalse(seen.printed)
+        assertEquals(ReceiptDetector.Paper(75, 0, 285, 386), detector.clippedSheet)
     }
 
     @Test fun shortPaperAboveABrightTableEdgeUsesPrintForFocus() {

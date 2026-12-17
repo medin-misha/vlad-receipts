@@ -2,6 +2,8 @@ package dev.vlad.receipts
 
 import android.graphics.ImageDecoder
 import java.nio.ByteBuffer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -12,24 +14,66 @@ import kotlinx.coroutines.launch
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 private val photoWorker = Dispatchers.Default.limitedParallelism(1)
 
+/** Rank rectified copies at the text-zone resolution before touching a large raster. */
+private fun assessJpeg(jpeg: ByteBuffer): ShotCandidate {
+    var reduced = false
+    val source = ImageDecoder.createSource(jpeg.duplicate())
+    val bitmap = Scan.bitmap(source, ReceiptRectifier.MAX_SIDE, OpenCvRuntime.available) { side ->
+        reduced = side > TEXT_SIZE
+        minOf(side, TEXT_SIZE)
+    }
+    // At or below the cap this is already the final image, including its OCR sample.
+    val scan = Scan.processAutomatic(bitmap, fromCamera = true, retainAnalysis = !reduced)
+    return ShotCandidate(scan, if (reduced) jpeg else null, jpeg)
+}
+
+internal data class ExposurePlan(val retry: Boolean, val targets: List<FocusTarget> = emptyList())
+
 /** Camera callbacks hand JPEGs to a single consumer in exposure order. */
 internal class ShotPipeline(
-    scope: CoroutineScope,
-    decode: (ByteBuffer) -> Scan = {
+    private val scope: CoroutineScope,
+    fullDecode: (ByteBuffer) -> Scan = {
         Scan.decode(ImageDecoder.createSource(it), fromCamera = true, automatic = true, retainAnalysis = true)
-    }
+    },
+    assess: (ByteBuffer) -> ShotCandidate = ::assessJpeg
 ) {
-    private val frames = Channel<ByteBuffer>(capacity = 2)
+    private val plan = CompletableDeferred<ExposurePlan>()
+    private val frames = Channel<ByteBuffer>(capacity = 3)
     private val winner = Channel<Scan>(onUndeliveredElement = { it.release() })
     private val worker = scope.launch(photoWorker) {
         try {
-            val scan = selectShot({
+            val stack = mutableListOf<ByteBuffer>()
+            val selected = selectShot({
                 ensureActive()
                 frames.receiveCatching().getOrNull()
-            }, decode)
-            // Rendezvous transfers ownership directly to finish(). The channel
-            // releases the winner if cancellation interrupts that transfer.
-            winner.send(scan)
+            }) { bytes ->
+                val candidate = try {
+                    assess(bytes)
+                } catch (error: Exception) {
+                    if (error !is CancellationException) plan.complete(ExposurePlan(true))
+                    throw error
+                }
+                val scan = candidate.scan
+                if (!plan.isCompleted) {
+                    val targets = scan.refocus
+                    if (targets.isNotEmpty()) stack.add(bytes)
+                    plan.complete(ExposurePlan(targets.isNotEmpty() || scan.quality != Quality.CLEAR ||
+                        scan.score <= 0.0, targets))
+                } else if (stack.isNotEmpty() && scan.rectified) stack.add(bytes)
+                candidate
+            }
+            val scan = if (selected.original == null) selected.scan else {
+                // A tiny receipt may fail at preview scale alone. Always recheck the
+                // winner at the capture resolution, and never publish the preview.
+                selected.scan.release()
+                ensureActive()
+                fullDecode(selected.original)
+            }
+            val output = if (stack.size > 1 && scan.rectified) {
+                adaptiveStack(scan, stack.filter { it !== selected.source }, fullDecode)
+            } else scan
+            // The channel releases the winner if cancellation interrupts the transfer.
+            winner.send(output)
         } catch (error: Exception) {
             winner.close(error)
         }
@@ -37,17 +81,27 @@ internal class ShotPipeline(
 
     init {
         worker.invokeOnCompletion { cause ->
+            plan.cancel()
             frames.cancel()
             winner.close(cause)
         }
     }
 
+    /** Return the decision to the camera owner (viewModelScope runs on main). */
+    fun assessFirst(jpeg: ByteBuffer, decision: (ExposurePlan) -> Unit) {
+        offer(jpeg)
+        scope.launch {
+            val result = plan.await()
+            if (worker.isActive) decision(result)
+        }
+    }
+
     fun offer(jpeg: ByteBuffer) {
-        // There are at most two frames. A late callback on a closed burst is harmless.
+        // There are at most three frames. A late callback on a closed burst is harmless.
         frames.trySend(jpeg)
     }
 
-    /** Called once after both capture attempts. The caller owns the returned Scan. */
+    /** Called once after the last capture attempt. The caller owns the returned Scan. */
     suspend fun finish(): Scan {
         frames.close()
         try {
@@ -58,6 +112,7 @@ internal class ShotPipeline(
     }
 
     fun cancel() {
+        plan.cancel()
         worker.cancel()
         frames.cancel()
         winner.cancel()

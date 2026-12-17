@@ -24,8 +24,9 @@ class ReceiptRectifierTest {
 
     @Test fun weakContrastLongRollStaysSharpAfterCropping() {
         val result = roll(paperWidth = 94, background = 226)
-        assertTrue(result.height > 10 * result.width)
-        assertFalse(result.padded)
+        assertEquals(124, result.width)
+        assertEquals(1050, result.height)
+        assertTableMargin(result, 226)
         assertEquals(Quality.CLEAR, result.quality)
     }
 
@@ -36,10 +37,29 @@ class ReceiptRectifierTest {
         assertEquals(Quality.CLEAR, result.quality)
     }
 
+    @Test fun downsamplingDoesNotCostAPixelOfTable() {
+        val w = 1400
+        val h = 2400
+        val frame = IntArray(w * h) {
+            val x = it % w
+            val y = it / w
+            val value = when {
+                x !in 301..1098 || y !in 121..2278 -> 50
+                x in 400..1000 && x % 16 < 5 && y % 52 < 15 -> 32
+                else -> 232
+            }
+            -0x1000000 or (value * 0x010101)
+        }
+        val result = requireNotNull(ReceiptRectifier.correct(frame, w, h))
+        assertTableMargin(result, 50)
+        assertEquals(828, result.width)
+        assertEquals(2188, result.height)
+    }
+
     @Test fun straightCropPreservesPixelsAndColorChannels() {
         val frame = IntArray(91 * 135) { (it * 12791) or 0xff000000.toInt() }
         val points = floatArrayOf(10f, 18f, 70f, 18f, 70f, 118f, 10f, 118f)
-        val output = requireNotNull(ReceiptRectifier.rectify(frame, 91, 135, points))
+        val output = requireNotNull(ReceiptRectifier.rectify(frame, 91, 135, ReceiptWarp(points, 60, 100)))
         assertEquals(60, output.width)
         assertEquals(100, output.height)
         for (i in output.pixels.indices) {
@@ -47,7 +67,7 @@ class ReceiptRectifierTest {
         }
     }
 
-    @Test fun angledReceiptProducesLevelLinesAndRemovesTheTable() {
+    @Test fun angledReceiptProducesLevelLinesWithTableAroundAllSides() {
         val w = 1200
         val h = 1600
         // Known sloping parallelogram of scanlines; the paper widens from 480 to 640 px.
@@ -68,8 +88,9 @@ class ReceiptRectifierTest {
         val output = requireNotNull(ReceiptRectifier.correct(frame, w, h))
         assertEquals(Quality.CLEAR, output.quality)
         assertTrue(output.height > output.width)
-        fun pixel(x: Double, y: Double) = output.pixels[(output.height * y).toInt() *
-            output.width + (output.width * x).toInt()] and 255
+        assertTableMargin(output, 48)
+        fun pixel(x: Double, y: Double) = output.pixels[(15 + (output.height - 30) * y).toInt() *
+            output.width + (15 + (output.width - 30) * x).toInt()] and 255
         for (x in listOf(.02, .25, .5, .75, .98)) {
             for (y in listOf(.15, .85)) assertTrue(pixel(x, y) < 70)
             for (y in listOf(.01, .1, .9, .99)) assertTrue(pixel(x, y) > 210)
@@ -79,8 +100,8 @@ class ReceiptRectifierTest {
     @Test fun invalidShapesCannotBePublishedAsCorrectedReceipts() {
         val frame = IntArray(400 * 600) { 0xffe1e1e1.toInt() }
         assertNull(ReceiptRectifier.correct(frame, 400, 600))
-        assertNull(ReceiptRectifier.rectify(frame, 400, 600, FloatArray(8)))
+        assertNull(ReceiptRectifier.rectify(frame, 400, 600, ReceiptWarp(FloatArray(8), 90, 570)))
         assertNull(ReceiptRectifier.rectify(frame, 400, 600,
-            floatArrayOf(10f, 20f, 105f, 28f, 115f, 650f, 12f, 580f)))
+            ReceiptWarp(floatArrayOf(10f, 20f, 105f, 28f, 115f, 650f, 12f, 580f), 90, 570)))
     }
 }

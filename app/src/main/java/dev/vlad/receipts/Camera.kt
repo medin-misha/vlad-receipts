@@ -5,16 +5,19 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
 import android.os.SystemClock
+import android.util.Size
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.TorchState
+import androidx.camera.core.ZoomState
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.view.CameraController
 import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,11 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -52,7 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.concurrent.futures.await
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -63,6 +62,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.util.concurrent.Executors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 
 private class PendingShot(val automatic: Boolean, val pipeline: ShotPipeline?)
 
@@ -116,7 +117,7 @@ fun CameraScreen(model: ReceiptsModel, choosePhoto: () -> Unit) {
         }
         else -> Viewfinder(model, choosePhoto) {
             failed = true
-            if (model.autoPhoto) model.captureFailed(true, context.getString(R.string.camera_unavailable))
+            if (model.autoPhoto) model.captureFailed(true, R.string.camera_unavailable)
         }
     }
 }
@@ -143,6 +144,12 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
     ImmersiveMode()
     val camera = remember { LifecycleCameraController(context).apply {
         setEnabledUseCases(CameraController.IMAGE_CAPTURE)
+        imageAnalysisResolutionSelector = ResolutionSelector.Builder()
+            .setResolutionStrategy(ResolutionStrategy(
+                Size(ANALYSIS_LONG_EDGE, ANALYSIS_LONG_EDGE * 3 / 4),
+                ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
+            ))
+            .build()
         imageCaptureMode = ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
     } }
     val tripod = remember(camera) { TripodFocus() }
@@ -159,6 +166,12 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
     var ready by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<PendingShot?>(null) }
     var switching by remember { mutableStateOf<TorchCommand?>(null) }
+    var zoomTarget by remember { mutableStateOf<Float?>(null) }
+    var zoomRatio by remember { mutableFloatStateOf(1f) }
+    val displayedZoom = remember(camera) { mutableFloatStateOf(1f) }
+    val scope = rememberCoroutineScope()
+    val zoomBlur = remember(scope) { ZoomBlur(scope) }
+    var zoomLimit by remember { mutableFloatStateOf(0f) }
     var modes by remember { mutableStateOf(false) }
     var discarding by remember { mutableStateOf(false) }
     var light by remember { mutableStateOf(false) }
@@ -171,26 +184,35 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
     val sections = mode == CaptureMode.LONG
     val stack = mode == CaptureMode.STACK
     val auto = sections || (!stack && model.autoPhoto)
+    val session = model.debugSessions.current
+    val debugging = session != null
+    val diagnostics = remember(camera) { mutableStateOf<CameraDiagnostics?>(null) }
+    val outline = remember(camera, mode) { mutableStateOf<GuideOutline?>(null) }
+    var guideAvailable by remember(camera) { mutableStateOf(true) }
     val manualTorch = remember(camera) { TorchSession(automatic = false) }
     val autoTorch = remember(camera, auto) { TorchSession(automatic = true) }
     val torch = if (auto) autoTorch else manualTorch
     val lightChange = torch.needsChange(flashAvailable, light)
     val lens = remember(camera) { LensMonitor() }
     val analyzer = remember(camera) { ReceiptAnalyzer(lens) }
+    val zoomSearch = remember(camera, mode, resumed) { ZoomSearch() }
     val fixedLight = remember(camera, light, mode, auto, resumed) { FixedLight(camera, context.mainExecutor) }
     DisposableEffect(fixedLight) { onDispose { fixedLight.close() } }
     val previous = model.previousPreview
     val confirming = model.showingConfirmation
-    val busy = pending != null || model.busy != null || switching != null
+    val busy = pending != null || model.busy != null || switching != null || zoomTarget != null
     val blocked = busy || lightChange || modes || discarding
     val canShoot = ready && !blocked
-    // Auto capture owns the focus sequence, including retries and both exposures.
+    // Auto capture owns the focus sequence, including any targeted exposures.
     SideEffect { camera.isTapToFocusEnabled = !auto && !blocked }
     LifecycleResumeEffect(Unit) {
+        if (camera.zoomState.value?.zoomRatio == 1f) zoomRatio = 1f
         resumed = true
         onPauseOrDispose {
             resumed = false
             switching = null
+            zoomTarget = null
+            zoomBlur.reset()
             pending?.pipeline?.cancel()
             pending = null
             tripod.reset()
@@ -205,6 +227,19 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
             if (switching?.finished(light) == true) switching = null
         }
         camera.torchState.observe(owner, torchObserver)
+        val zoomObserver = Observer<ZoomState> { state ->
+            if (resumed && ready && zoomTarget == null && state.zoomRatio != displayedZoom.floatValue) {
+                zoomBlur.onPinch(SystemClock.uptimeMillis())
+            }
+            displayedZoom.floatValue = state.zoomRatio
+            if (zoomLimit == 0f) zoomLimit = state.maxZoomRatio
+            // A pinch gives the user control until the viewfinder closes.
+            if (resumed && zoomTarget == null && state.zoomRatio != zoomRatio) {
+                zoomLimit = 1f
+                zoomRatio = 1f
+            }
+        }
+        camera.zoomState.observe(owner, zoomObserver)
         val init = camera.initializationFuture
         init.addListener({
             if (attached) {
@@ -223,6 +258,7 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
             pending?.pipeline?.cancel()
             camera.clearImageAnalysisAnalyzer()
             camera.torchState.removeObserver(torchObserver)
+            camera.zoomState.removeObserver(zoomObserver)
             camera.unbind()
             analyzerThread.shutdown()
         }
@@ -236,7 +272,7 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
             pending = null
             tripod.reset()
             camera.cameraControl?.cancelFocusAndMetering()
-            model.captureFailed(shot.automatic, context.getString(R.string.camera_timeout))
+            model.captureFailed(shot.automatic, R.string.camera_timeout)
         }
     }
 
@@ -244,7 +280,7 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
         val automatic = preview != null
         if (!attached || !ready || pending != null || model.busy != null ||
             model.screen != Screen.Camera || switching != null || torch.needsChange(flashAvailable, light) ||
-            modes || discarding ||
+            modes || discarding || zoomTarget != null ||
             !owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         if (automatic && ((!sections && !model.autoPhoto) || model.signal == CameraSignal.FAILURE)) return
         model.endConfirmation()
@@ -254,7 +290,7 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
         val active = { attached && pending === shot && resumed && model.screen == Screen.Camera && model.mode == mode }
         val done: (List<ByteArray>) -> Unit = { frames ->
             pending = null
-            if (stack && frames.isEmpty()) model.captureFailed(false, context.getString(R.string.stack_focus_error))
+            if (stack && frames.isEmpty()) model.captureFailed(false, R.string.stack_focus_error)
             else if (frames.isEmpty()) model.captureFailed(automatic)
             else model.capture(frames, preview)
         }
@@ -262,8 +298,7 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
             pipeline != null -> {
                 val clock = checkNotNull(timing)
                 clock.requested(SystemClock.elapsedRealtime(), held, fixedLight.locked)
-                takeAutoBurst(camera, context.mainExecutor, active, pipeline, clock) {
-                    clock.received(SystemClock.elapsedRealtime())
+                takeAutoBurst(camera, context.mainExecutor, active, view, tripod::reset, pipeline, clock) {
                     pending = null
                     model.capture(emptyList(), preview, pipeline, clock)
                 }
@@ -314,7 +349,8 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
         if (model.parts > 0) discarding = true else model.back()
     }
     BackHandler(enabled = mode != CaptureMode.NORMAL) { if (!busy) exitMode() }
-    if (modes) CaptureModes(model.timings, { modes = false }) {
+    if (modes) CaptureModes(model.timings, model.debugOverlay, model.debugSessions,
+        model::changeDebugOverlay, { modes = false }) {
         modes = false
         if (OpenCvRuntime.available) model.changeMode(it)
         else model.notifyUser(context.getString(R.string.mode_unavailable))
@@ -343,38 +379,92 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
     LaunchedEffect(camera, light, mode) {
         tripod.reset()
         camera.cameraControl?.cancelFocusAndMetering()
+        if (mode != CaptureMode.NORMAL && zoomRatio > 1f) zoomTarget = 1f
     }
-    DisposableEffect(camera, ready, auto) {
+    LaunchedEffect(zoomTarget) {
+        val ratio = zoomTarget ?: return@LaunchedEffect
+        if (camera.zoomState.value?.zoomRatio == zoomRatio) zoomBlur.transition()
+        // A pinch takes precedence over automatic framing, including zoom-out.
+        if (camera.zoomState.value?.zoomRatio != zoomRatio) {
+            zoomLimit = 1f
+        } else {
+            lastShotTarget = null
+            tripod.reset()
+            fixedLight.reset()
+            camera.cameraControl?.cancelFocusAndMetering()
+            val applied = try {
+                withTimeoutOrNull(1_500) {
+                    camera.setZoomRatio(ratio).await()
+                    true
+                } == true
+            } catch (_: Exception) {
+                ensureActive()
+                false
+            }
+            if (applied) zoomRatio = ratio else zoomLimit = 1f
+            session?.record("Zoom ratio=$ratio applied=$applied")
+        }
+        zoomTarget = null
+    }
+    val zoomEnabled = mode == CaptureMode.NORMAL && zoomLimit >= 1.2f
+    val needsAnalysis = auto || zoomEnabled || (mode == CaptureMode.NORMAL && guideAvailable)
+    DisposableEffect(camera, ready, needsAnalysis, auto) {
         if (ready) {
             try {
                 camera.setEnabledUseCases(CameraController.IMAGE_CAPTURE or
-                    (if (auto) CameraController.IMAGE_ANALYSIS else 0))
+                    (if (needsAnalysis) CameraController.IMAGE_ANALYSIS else 0))
             } catch (_: RuntimeException) {
-                if (sections) model.changeMode(CaptureMode.NORMAL)
-                model.changeAutoPhoto(false)
-                model.captureFailed(true, context.getString(R.string.auto_unavailable))
+                guideAvailable = false
+                zoomLimit = 1f
+                if (auto) {
+                    if (sections) model.changeMode(CaptureMode.NORMAL)
+                    model.changeAutoPhoto(false)
+                    model.captureFailed(true, R.string.auto_unavailable)
+                }
             }
         }
         onDispose { }
     }
     // Never unbind the analysis use case between sheets. Changing a banner, the
     // counter or a glow must not throw away the first stable frames of the next slip.
-    DisposableEffect(camera, auto, ready, resumed, mode) {
-        val listen = auto && ready && resumed
-        val stopLens = if (listen) lens.attach(camera.cameraInfo, context.mainExecutor) else null
+    DisposableEffect(camera, needsAnalysis, auto, ready, resumed, mode) {
+        val listen = needsAnalysis && ready && resumed
+        val stopLens = if (listen && auto) lens.attach(camera.cameraInfo, context.mainExecutor) else null
         if (listen) camera.setImageAnalysisAnalyzer(analyzerThread, analyzer)
         onDispose {
             stopLens?.invoke()
             if (listen) camera.clearImageAnalysisAnalyzer()
         }
     }
-    val analyzing = auto && resumed && ready && !blocked && model.signal != CameraSignal.FAILURE
-    DisposableEffect(analyzer, analyzing, previous, fixedLight) {
+    val analyzing = needsAnalysis && resumed && ready && !blocked && model.signal != CameraSignal.FAILURE
+    val lastSaveMs = model.lastSaveMs
+    DisposableEffect(analyzer, analyzing, previous, fixedLight, lastSaveMs, session, zoomLimit, zoomRatio) {
         var active = analyzing
         var outstanding: FocusRequest? = null
         status = AutoShutter.State.SEARCHING
         if (active) {
-            analyzer.run = AnalysisRun(previous, sections, lastShotTarget, fixedLight.takeUnless { sections }) {
+            val debug: ((CameraDiagnostics) -> Unit)? = if (session == null) null else { snapshot ->
+                context.mainExecutor.execute {
+                    if (active && attached && resumed) {
+                        diagnostics.value = snapshot
+                        session.sample(snapshot)
+                    }
+                }
+            }
+            val guide: ((GuideOutline?) -> Unit)? = if (mode != CaptureMode.NORMAL || debugging) null else { points ->
+                context.mainExecutor.execute {
+                    if (active && attached && resumed) outline.value = points
+                }
+            }
+            val zoom = if (zoomEnabled) AutoZoom(zoomRatio, zoomLimit, zoomSearch) else null
+            analyzer.run = AnalysisRun(previous, sections, lastShotTarget, fixedLight.takeUnless { sections },
+                lastSaveMs, debug, guide, auto, zoom, { ratio ->
+                    context.mainExecutor.execute {
+                        if (active && attached && resumed && pending == null && model.busy == null &&
+                            model.screen == Screen.Camera && model.mode == mode && switching == null &&
+                            !modes && !discarding) zoomTarget = ratio
+                    }
+                }) {
                 update, sample, request, rotation, reading, clock ->
                 context.mainExecutor.execute {
                     if (active && attached && resumed && pending == null && (sections || model.autoPhoto) &&
@@ -401,8 +491,11 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
                                     meterExposure = !fixedLight.locked) { result ->
                                     if (active && outstanding === request) {
                                         request.result = result
-                                        if (BuildConfig.DEBUG) android.util.Log.d("ReceiptTiming",
-                                            "AF $result in ${SystemClock.elapsedRealtime() - request.started} ms")
+                                        if (BuildConfig.DEBUG || session != null) {
+                                            val event = "AF $result in ${SystemClock.elapsedRealtime() - request.started} ms"
+                                            if (BuildConfig.DEBUG) android.util.Log.d("ReceiptTiming", event)
+                                            session?.record(event)
+                                        }
                                     }
                                 }
                             }
@@ -423,9 +516,12 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
         onDispose {
             active = false
             analyzer.run = null
+            diagnostics.value = null
+            outline.value = null
         }
     }
     val hint = when {
+        zoomTarget != null -> stringResource(R.string.adjusting_zoom)
         switching != null || lightChange -> stringResource(R.string.adjusting_exposure)
         busy -> model.busy ?: stringResource(R.string.capturing)
         model.replacing != null -> stringResource(R.string.replace_hint)
@@ -453,16 +549,13 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
         }
     }
     Box(Modifier.fillMaxSize().background(Night)) {
-        LivePreview(view, ready, auto && resumed)
+        LivePreview(view, ready, auto && resumed, zoomBlur)
+        if (!debugging) FramingGuide(outline)
+        if (debugging && analyzing) CameraDebugOverlay(diagnostics)
         // Keep only controls clear of the display cutout. The image extends under it.
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
             val landscape = maxWidth > maxHeight
             val controlsWidth = maxWidth
-            val rail = if (landscape) 92.dp else 0.dp
-            FramingGuide(Modifier.fillMaxSize().padding(
-                start = 10.dp, top = 70.dp, end = 10.dp + rail,
-                bottom = if (landscape) 68.dp else 164.dp
-            ))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 val count = model.sessionCount
                 val showModes = mode == CaptureMode.NORMAL && model.replacing == null
@@ -527,40 +620,45 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
                         if (light) Mint else controlSurface, if (light) Ink else Color.White)
                 }
             }
-            val hintPosition = Modifier.align(Alignment.BottomCenter)
-                .padding(horizontal = if (landscape) 60.dp else 0.dp, vertical = if (landscape) 4.dp else 0.dp)
-                .padding(bottom = if (landscape) 0.dp else 106.dp)
-            if ((auto && confirming && !busy) || model.signal == CameraSignal.MANUAL_SAVE) {
-                Row(hintPosition.background(Pine, RoundedCornerShape(20.dp))
-                    .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(32.dp).background(Mint, CircleShape), contentAlignment = Alignment.Center) {
-                        Glyph(Symbol.Check, color = Pine)
+            if (landscape) ZoomBadge(displayedZoom, Modifier.align(Alignment.CenterEnd).padding(end = 90.dp))
+            Column(Modifier.align(Alignment.BottomCenter)
+                .padding(horizontal = if (landscape) 60.dp else 0.dp)
+                .padding(bottom = if (landscape) 4.dp else 94.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if ((auto && confirming && !busy) || model.signal == CameraSignal.MANUAL_SAVE) {
+                    Row(Modifier.background(Pine, RoundedCornerShape(20.dp))
+                        .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(32.dp).background(Mint, CircleShape), contentAlignment = Alignment.Center) {
+                            Glyph(Symbol.Check, color = Pine)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(stringResource(R.string.receipt_saved), color = Color.White, fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp)
+                            Text(stringResource(R.string.ready_for_next),
+                                color = Leaf, fontSize = 14.sp)
+                        }
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(stringResource(R.string.receipt_saved), color = Color.White, fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp)
-                        Text(stringResource(R.string.ready_for_next),
-                            color = Leaf, fontSize = 14.sp)
+                } else if (auto && !sections && canShoot && previous != null &&
+                    (status == AutoShutter.State.WAITING || model.signal == CameraSignal.DUPLICATE)) {
+                    Column(Modifier.background(controlSurface, RoundedCornerShape(20.dp))
+                        .padding(top = 12.dp, start = 16.dp, end = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(stringResource(R.string.duplicate_receipt), color = Color.White, fontSize = 15.sp)
+                        Text(stringResource(R.string.new_receipt), Modifier.clip(CircleShape)
+                            .clickable(role = Role.Button) { model.receiptRemoved() }
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                            color = Mint, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     }
+                } else {
+                    Text(hint, Modifier.background(controlSurface, RoundedCornerShape(22.dp))
+                        .padding(16.dp, 10.dp), color = Color.White, fontSize = 15.sp,
+                        lineHeight = 19.sp, textAlign = TextAlign.Center)
                 }
-            } else if (auto && !sections && canShoot && previous != null &&
-                (status == AutoShutter.State.WAITING || model.signal == CameraSignal.DUPLICATE)) {
-                Column(hintPosition.background(controlSurface, RoundedCornerShape(20.dp))
-                    .padding(top = 12.dp, start = 16.dp, end = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(stringResource(R.string.duplicate_receipt), color = Color.White, fontSize = 15.sp)
-                    Text(stringResource(R.string.new_receipt), Modifier.clip(CircleShape)
-                        .clickable(role = Role.Button) { model.receiptRemoved() }
-                        .padding(horizontal = 16.dp, vertical = 13.dp),
-                        color = Mint, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                }
-            } else {
-                Text(hint, hintPosition.background(controlSurface, RoundedCornerShape(22.dp))
-                    .padding(16.dp, 10.dp), color = Color.White, fontSize = 15.sp,
-                    lineHeight = 19.sp, textAlign = TextAlign.Center)
+                if (!landscape) ZoomBadge(displayedZoom)
             }
         }
         EdgeGlow(visible = analyzing && status == AutoShutter.State.REPOSITION, color = FailureRed)
@@ -568,9 +666,21 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
 }
 
 @Composable
-private fun LivePreview(view: PreviewView, ready: Boolean, keepAwake: Boolean) {
+private fun ZoomBadge(zoom: FloatState, modifier: Modifier = Modifier) {
+    val ratio = zoom.floatValue
+    val active = ratio != 1f
+    Text(stringResource(R.string.zoom_ratio, ratio),
+        modifier.background(if (active) Mint else Color.Black.copy(alpha = .7f), CircleShape)
+            .widthIn(min = 60.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        textAlign = TextAlign.Center, color = if (active) Night else Color.White,
+        fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+}
+
+@Composable
+private fun LivePreview(view: PreviewView, ready: Boolean, keepAwake: Boolean, zoomBlur: ZoomBlur) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        AndroidView(factory = { view }, update = { it.keepScreenOn = keepAwake }, modifier = Modifier.fillMaxSize())
+        ZoomPreview(view, keepAwake, zoomBlur.amount)
         if (!ready) CircularProgressIndicator(color = Mint)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
             0f to Color.Black.copy(.27f), .19f to Color.Transparent,
@@ -580,33 +690,28 @@ private fun LivePreview(view: PreviewView, ready: Boolean, keepAwake: Boolean) {
 }
 
 @Composable
-private fun FramingGuide(modifier: Modifier) {
-    Canvas(modifier) {
-        if (size.minDimension < 88.dp.toPx()) return@Canvas
-        val radius = 15.dp.toPx()
-        val arm = 33.dp.toPx()
-        val corner = Path().apply {
-            moveTo(0f, arm)
-            lineTo(0f, radius)
-            quadraticTo(0f, 0f, radius, 0f)
-            lineTo(arm, 0f)
-        }
-        repeat(4) { i ->
-            scale(if (i % 2 == 0) 1f else -1f, if (i < 2) 1f else -1f) {
-                drawPath(corner, Color.Black.copy(.24f), style = Stroke(5.dp.toPx(), cap = StrokeCap.Round))
-                drawPath(corner, Mint, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
-            }
-        }
-    }
-}
-
-@Composable
-private fun CaptureModes(timings: CaptureTimings?, dismiss: () -> Unit, select: (CaptureMode) -> Unit) {
+private fun CaptureModes(
+    timings: CaptureTimings?, debug: Boolean, sessions: CameraDebugSessions, changeDebug: (Boolean) -> Unit,
+    dismiss: () -> Unit, select: (CaptureMode) -> Unit
+) {
     AlertDialog(
         onDismissRequest = dismiss,
         title = { Text(stringResource(R.string.more_modes)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Paper)
+                    .toggleable(value = debug, role = Role.Checkbox, onValueChange = changeDebug)
+                    .padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.debug_title), color = Pine, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(6.dp))
+                        Text(stringResource(R.string.debug_help), color = Ink)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Checkbox(checked = debug, onCheckedChange = null)
+                }
+                SessionLogs(sessions)
+                Spacer(Modifier.height(10.dp))
                 for (mode in listOf(CaptureMode.LONG, CaptureMode.STACK)) {
                     val long = mode == CaptureMode.LONG
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Paper)
@@ -626,7 +731,8 @@ private fun CaptureModes(timings: CaptureTimings?, dismiss: () -> Unit, select: 
                     val started = timings.firstFrame?.let { stringResource(R.string.timing_ms, it) }
                         ?: stringResource(R.string.timing_unknown)
                     Text(stringResource(R.string.timing_steps, timings.finding, timings.focusing,
-                        timings.exposure, started, timings.burst, timings.selection, timings.reading, timings.saving),
+                        timings.exposure, started, timings.burst, timings.selection, timings.reading, timings.saving,
+                        timings.photos),
                         fontSize = 14.sp, lineHeight = 20.sp)
                     Text(stringResource(R.string.timing_mode, timings.attempts,
                         stringResource(if (timings.reused) R.string.timing_held else R.string.timing_auto),
@@ -635,6 +741,6 @@ private fun CaptureModes(timings: CaptureTimings?, dismiss: () -> Unit, select: 
                 }
             }
         },
-        confirmButton = { TextButton(dismiss) { Text(stringResource(R.string.cancel)) } }
+        confirmButton = { TextButton(dismiss) { Text(stringResource(R.string.close)) } }
     )
 }

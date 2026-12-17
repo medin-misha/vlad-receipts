@@ -2,10 +2,13 @@ package dev.vlad.receipts
 
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.os.SystemClock
+import android.util.Log
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognizer
 import org.opencv.android.Utils
 import org.opencv.core.CvException
@@ -14,7 +17,7 @@ import org.opencv.imgproc.Imgproc
 import java.io.Closeable
 import kotlin.math.roundToInt
 
-private const val TEXT_SIZE = 1700
+internal const val TEXT_SIZE = 1700
 
 private fun Bitmap.sample(side: Int): Bitmap {
     val ratio = side.toFloat() / maxOf(width, height)
@@ -38,6 +41,8 @@ internal class TextSample private constructor(source: Bitmap, val color: Bitmap)
         return result
     }
 
+    fun reduced() = TextSample(color, color.sample(QUICK_TEXT_SIZE))
+
     fun rotated(angle: Int) = TextSample(color, Bitmap.createBitmap(color, 0, 0,
         color.width, color.height, Matrix().apply { setRotate(angle.toFloat()) }, true))
 
@@ -48,7 +53,7 @@ internal class TextSample private constructor(source: Bitmap, val color: Bitmap)
     }
 }
 
-private class DetailSample(source: Bitmap) {
+internal class DetailSample(source: Bitmap) {
     val width: Int
     val height: Int
     val gray: IntArray
@@ -66,21 +71,27 @@ private class DetailSample(source: Bitmap) {
 }
 
 /** Detect on a small copy, then sample the original only once to correct perspective. */
-private fun corrected(source: Bitmap, detail: DetailSample): Bitmap? {
+private fun corrected(source: Bitmap, detail: DetailSample, onSheet: (FloatArray) -> Unit): Bitmap? {
     val w = detail.width
     val h = detail.height
     val gray = detail.gray
     val detector = ReceiptDetector()
-    val seen = detector.observe(gray, w, h, PaperContour::find)
+    val seen = detector.observe(gray, w, h)
     if (seen.clipped) return null
     val sheet = seen.box ?: return source
     if (!seen.printed || sheet.width == w || sheet.height == h) return source
-    val points = safeCorners(gray, w, h, sheet)
-    for (i in points.indices step 2) {
-        points[i] = (points[i] * source.width / w).coerceIn(0f, source.width.toFloat())
-        points[i + 1] = (points[i + 1] * source.height / h).coerceIn(0f, source.height.toFloat())
+    val warp = safeCorners(gray, w, h, sheet, source.width, source.height, 4096)
+    val points: FloatArray
+    val result = if (warp != null) {
+        points = warp.corners
+        warpReceipt(source, warp) ?: return source
+    } else {
+        val crop = sheet.withMargin(w, h, source.width, source.height)
+        points = crop.corners()
+        Bitmap.createBitmap(source, crop.left, crop.top, crop.width, crop.height)
     }
-    return warpReceipt(source, points) ?: source
+    onSheet(FloatArray(8) { points[it] / (if (it % 2 == 0) source.width else source.height) })
+    return result
 }
 
 internal fun Bitmap.luma(): IntArray {
@@ -96,7 +107,8 @@ internal fun Bitmap.luma(): IntArray {
 
 internal fun automaticScan(source: Bitmap, crop: Boolean = true, retainAnalysis: Boolean = false): Scan {
     val initial = DetailSample(source)
-    val image = if (crop) corrected(source, initial) else source
+    var corners: FloatArray? = null
+    val image = if (crop) corrected(source, initial) { corners = it } else source
     if (image == null) return Scan(source, Quality.CLIPPED, true)
     if (image !== source) source.recycle()
     // Reuse the detector's sample unless geometry changed.
@@ -105,14 +117,17 @@ internal fun automaticScan(source: Bitmap, crop: Boolean = true, retainAnalysis:
     val w = detail.width
     val h = detail.height
     val base = Sharpness.check(gray, w, h)
-    if (base != Quality.CLEAR) return Scan(image, base, true)
+    val focus = corners?.takeIf { image.height >= image.width && image.height >= 720 }?.let(::AdaptiveFocus)
+    if (base != Quality.CLEAR && !(base == Quality.BLURRY && focus != null)) return Scan(image, base, true)
     if (localGlare(gray, w, h)) return Scan(image, Quality.BRIGHT, true)
     val text = TextSample(image)
     var retained = false
     return try {
-        val zones = zoneQuality(text.gray())
-        val scan = Scan(image, if (zones.blurry) Quality.BLURRY else Quality.CLEAR, true, zones.score)
-        if (retainAnalysis && !zones.blurry) {
+        val zones = zoneQuality(text.gray(), focus)
+        val scan = Scan(image, if (zones.blurry) Quality.BLURRY else base, true, zones.score)
+        scan.rectified = corners != null
+        scan.refocus = focus?.targets().orEmpty()
+        if (retainAnalysis && scan.quality == Quality.CLEAR) {
             scan.analysis = text
             retained = true
         }
@@ -126,51 +141,84 @@ internal fun automaticScan(source: Bitmap, crop: Boolean = true, retainAnalysis:
 
 internal class BlurredText : Exception()
 
-internal fun readAutomatic(scan: Scan, client: TextRecognizer): ReceiptText.Signature? =
-    readAutomatic(scan.takeAnalysis() ?: TextSample(scan.image), client)
+internal fun readAutomatic(scan: Scan, client: TextRecognizer, debug: CameraDebugLog? = null): ReceiptText.Signature? =
+    readAutomatic(scan.takeAnalysis() ?: TextSample(scan.image), client, debug)
 
 internal fun readAutomatic(image: Bitmap, client: TextRecognizer): ReceiptText.Signature? =
     readAutomatic(TextSample(image), client)
 
-/** Keep OCR coordinates in the same orientation as the original grayscale sample. */
-private fun readAutomatic(sample: TextSample, client: TextRecognizer): ReceiptText.Signature? {
-    try {
-        val angles = if (sample.color.width > sample.color.height) intArrayOf(0, 90, 270) else intArrayOf(0)
-        for (angle in angles) {
+private fun Bitmap.plan(): OcrPlan {
+    val probe = sample(480)
+    return try {
+        ocrPlan(probe.luma(), probe.width, probe.height)
+    } finally {
+        if (probe !== this) probe.recycle()
+    }
+}
+
+private fun readAutomatic(sample: TextSample, client: TextRecognizer, debug: CameraDebugLog? = null): ReceiptText.Signature? =
+    sample.use {
+        val tracing = BuildConfig.DEBUG || debug != null
+        fun report(message: String) {
+            if (BuildConfig.DEBUG) Log.d("ReceiptTiming", message)
+            debug?.record(message)
+        }
+        val started = if (tracing) SystemClock.elapsedRealtime() else 0L
+        val plan = sample.color.plan()
+        if (tracing) report(
+            "OCR plan=${SystemClock.elapsedRealtime() - started} ms angle=${plan.angles.first()} faint=${plan.faint}")
+        val native = OpenCvRuntime.available
+        for (angle in plan.angles) {
             val upright = if (angle == 0) sample else sample.rotated(angle)
             try {
-                fun recognize(input: Bitmap, gray: Mat?): ReceiptText.Signature? {
-                    val text = Tasks.await(client.process(InputImage.fromBitmap(input, 0)))
-                    val lines = text.textBlocks.flatMap { it.lines }
-                    val result = ReceiptText.signature(lines.map { it.text }) ?: return null
-                    // Always measure the photograph. A thresholded copy has artificial hard edges.
-                    if (gray != null && criticalLinesBlurry(gray, lines)) throw BlurredText()
-                    return result
-                }
-                if (!OpenCvRuntime.available) {
-                    recognize(upright.color, null)?.let { return it }
-                    continue
-                }
-                val gray = upright.gray()
-                recognize(upright.color, gray)?.let { return it }
-                val copy = createBitmap(upright.color.width, upright.color.height)
-                val output = Mat()
-                try {
-                    for (enhance in listOf(::enhanceInk, ::thresholdInk)) {
-                        enhance(gray, output)
-                        Utils.matToBitmap(output, copy)
-                        recognize(copy, gray)?.let { return it }
+                val color = upright.color
+                val longSide = maxOf(color.width, color.height)
+                // ML Kit requires at least 32 pixels along both axes.
+                val reduce = angle == plan.angles.first() && longSide > QUICK_TEXT_SIZE &&
+                    minOf(color.width, color.height) * QUICK_TEXT_SIZE >= 32 * longSide
+                for (pass in plan.passes(reduce, native)) {
+                    val working = if (pass.small) upright.reduced() else upright
+                    try {
+                        val attempt = if (tracing) SystemClock.elapsedRealtime() else 0L
+                        val lines = try {
+                            working.recognize(client, pass.ink)
+                        } catch (error: CvException) {
+                            // A failed contrast filter must not prevent a plain-color attempt.
+                            if (pass.ink == OcrInk.COLOR) throw error
+                            continue
+                        }
+                        if (tracing) report(
+                            "OCR angle=$angle filter=${pass.ink} small=${pass.small} elapsed=${SystemClock.elapsedRealtime() - attempt} ms")
+                        val signature = ReceiptText.signature(lines.map { it.text }) ?: continue
+                        // A filtered or reduced image may hide blur. Check the original
+                        // luminance at the same rotation, mapping boxes back to its scale.
+                        val input = working.color
+                        if (native && criticalLinesBlurry(upright.gray(), lines, input.width, input.height))
+                            throw BlurredText()
+                        return signature
+                    } finally {
+                        if (working !== upright) working.close()
                     }
-                } finally {
-                    copy.recycle()
-                    output.release()
                 }
             } finally {
                 if (upright !== sample) upright.close()
             }
         }
-        return null
+        null
+    }
+
+private fun TextSample.recognize(client: TextRecognizer, ink: OcrInk): List<Text.Line> {
+    fun read(input: Bitmap) = Tasks.await(client.process(InputImage.fromBitmap(input, 0)))
+        .textBlocks.flatMap { it.lines }
+    if (ink == OcrInk.COLOR) return read(color)
+    val copy = createBitmap(color.width, color.height)
+    val output = Mat()
+    return try {
+        if (ink == OcrInk.ENHANCED) enhanceInk(gray(), output) else thresholdInk(gray(), output)
+        Utils.matToBitmap(output, copy)
+        read(copy)
     } finally {
-        sample.close()
+        output.release()
+        copy.recycle()
     }
 }

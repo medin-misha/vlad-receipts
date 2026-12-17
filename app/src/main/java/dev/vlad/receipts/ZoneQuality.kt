@@ -6,7 +6,7 @@ import org.opencv.core.Mat
 internal data class ZoneQuality(val blurry: Boolean, val score: Double)
 
 /** Rectified luminance with the longer edge at most 1700 px, after Sharpness.check. */
-internal fun zoneQuality(gray: Mat): ZoneQuality {
+internal fun zoneQuality(gray: Mat, focus: AdaptiveFocus? = null): ZoneQuality {
     require(!gray.empty() && gray.type() == CvType.CV_8UC1)
     // Keep the paper boundary out of the samples. A narrow roll may need just one column.
     fun cuts(size: Int): IntArray {
@@ -22,7 +22,11 @@ internal fun zoneQuality(gray: Mat): ZoneQuality {
         for (row in 0 until y.lastIndex) for (col in 0 until x.lastIndex) {
             val tile = gray.submat(y[row], y[row + 1], x[col], x[col + 1])
             try {
-                zones.add(buffers.directionalEdges(tile), buffers.laplacianVariance(tile))
+                val edges = buffers.directionalEdges(tile)
+                val laplacian = buffers.laplacianVariance(tile)
+                val soft = zones.add(edges, laplacian)
+                focus?.add((x[col] + x[col + 1]) / (2f * gray.cols()),
+                    (y[row] + y[row + 1]) / (2f * gray.rows()), zoneScore(edges, laplacian), soft)
             } finally {
                 tile.release()
             }
@@ -51,9 +55,9 @@ internal class TextZones {
     private var weakY = 0
     private var soft = 0
 
-    fun add(edges: DirectionalEdges, laplacian: Double) {
+    fun add(edges: DirectionalEdges, laplacian: Double): Boolean {
         val score = zoneScore(edges, laplacian)
-        if (score == 0.0) return
+        if (score == 0.0) return false
         scores.add(score)
         val weak = minOf(edges.x, edges.y)
         val strong = maxOf(edges.x, edges.y)
@@ -61,7 +65,9 @@ internal class TextZones {
             if (edges.x < edges.y) weakX++ else weakY++
         } else if (strong < 48 && weak < 38 && laplacian < .18 * edges.energy) {
             soft++
+            return true
         }
+        return false
     }
 
     fun quality(): ZoneQuality {

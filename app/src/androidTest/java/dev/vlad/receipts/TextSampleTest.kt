@@ -57,6 +57,31 @@ class TextSampleTest {
         }
     }
 
+    @Test fun sidewaysPrintCanBeReadAfterReducingAndRotatingTheOcrCopy() {
+        assertTrue(OpenCvRuntime.available)
+        val source = receipt()
+        val client = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        try {
+            TextSample(source).use { sample ->
+                sample.rotated(270).use { sideways ->
+                    val quick = sideways.reduced()
+                    quick.use {
+                        assertEquals(1200, it.color.width)
+                        assertEquals(600, it.color.height)
+                    }
+                    assertTrue(quick.color.isRecycled)
+                    assertNotNull(readAutomatic(sideways.color, client))
+                    assertFalse(sideways.color.isRecycled)
+                }
+                assertEquals(1700, sample.color.height)
+            }
+            assertFalse(source.isRecycled)
+        } finally {
+            source.recycle()
+            client.close()
+        }
+    }
+
     @Test fun abandonedFrameReleasesBothBuffersWithoutOcr() {
         assertTrue(OpenCvRuntime.available)
         val scan = automaticScan(receipt(), crop = false, retainAnalysis = true)

@@ -33,6 +33,23 @@ class ExposureWindowTest {
         assertTrue(sample(220))
     }
 
+    @Test fun flickerNeedsRepeatedModerateCyclesAndExplicitApproval() {
+        fun pulse(value: Int, allow: Boolean = true): Boolean {
+            gray.fill(value)
+            return exposure.stable(gray, width, box, allowFlicker = allow)
+        }
+        for (level in listOf(220, 207, 220, 207, 220)) assertFalse(pulse(level, false))
+        assertTrue(pulse(207))
+        exposure.reset()
+        for (level in listOf(185, 190, 195, 200, 205, 210, 235, 210, 235, 210, 235))
+            assertFalse(pulse(level))
+        exposure.reset()
+        for (level in listOf(240, 252, 240, 252, 240, 252)) assertFalse(pulse(level))
+        exposure.reset()
+        for (level in listOf(220, 207, 220, 207)) assertFalse(pulse(level))
+        assertTrue(pulse(220))
+    }
+
     @Test fun slowDriftAndSuddenChangesDelayCaptureUntilExposureSettles() {
         assertFalse(sample(170))
         assertFalse(sample(176))

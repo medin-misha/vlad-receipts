@@ -4,10 +4,13 @@ import android.graphics.Rect
 import com.google.mlkit.vision.text.Text
 import org.opencv.core.Mat
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
-/** OCR coordinates are already in the orientation and scale of gray. */
-internal fun criticalLinesBlurry(gray: Mat, lines: List<Text.Line>): Boolean {
-    fun Rect.region(text: String) = CriticalRegion(text, left, top, right, bottom)
+/** The OCR image and gray have the same orientation but may differ in size. */
+internal fun criticalLinesBlurry(gray: Mat, lines: List<Text.Line>, width: Int, height: Int): Boolean {
+    val sx = gray.cols().toDouble() / width
+    val sy = gray.rows().toDouble() / height
+    fun Rect.region(text: String) = CriticalRegion(text, left, top, right, bottom).scaled(sx, sy)
     val regions = lines.flatMap { line ->
         // A crisp product name or TOTAL label can hide a smeared price across the gutter.
         val words = line.elements.mapNotNull { it.boundingBox?.region(it.text) }
@@ -36,6 +39,11 @@ internal data class CriticalRegion(
     val text: String, val left: Int, val top: Int, val right: Int, val bottom: Int
 ) {
     val height get() = bottom - top
+
+    fun scaled(x: Double, y: Double) = if (x == 1.0 && y == 1.0) this else CriticalRegion(
+        text, (left * x).roundToInt(), (top * y).roundToInt(),
+        (right * x).roundToInt(), (bottom * y).roundToInt()
+    )
 
     // ML Kit may split the label and amount into separate text blocks.
     fun sameRow(other: CriticalRegion) =

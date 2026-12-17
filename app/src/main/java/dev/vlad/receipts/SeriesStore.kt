@@ -86,8 +86,11 @@ class SeriesStore(context: Context, private val files: ReceiptStore) :
     }
 
     /** Commit the new file and its membership before attempting to remove the old PDF. */
-    fun save(image: Bitmap, series: ReceiptSeries, replace: SeriesItem?, automatic: Boolean = false): Boolean {
-        files.save(image, automatic) { newUri ->
+    suspend fun save(
+        image: Bitmap, series: ReceiptSeries, replace: SeriesItem?, automatic: Boolean = false,
+        beforePublish: suspend () -> Unit = {}
+    ): Boolean {
+        files.save(image, automatic, beforePublish) { newUri ->
             writableDatabase.transaction {
                 if (replace == null) {
                     execSQL("INSERT OR IGNORE INTO series(id,created,title,auto) VALUES(?,?,?,?)",

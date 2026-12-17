@@ -1,11 +1,11 @@
 package dev.vlad.receipts
 
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
 import android.util.Log
+import androidx.core.graphics.createBitmap
 import java.io.DataOutputStream
 import java.io.OutputStream
 import java.util.concurrent.CancellationException
@@ -13,17 +13,63 @@ import java.util.zip.Deflater
 import java.util.zip.DeflaterOutputStream
 import kotlin.math.roundToInt
 
+/** OCR can still be reading source. Process stripes without changing that bitmap. */
+private class PdfRaster(private val source: Bitmap, private val paper: PdfPaper, rectified: Boolean) {
+    private val crop = if (rectified) ReceiptDetector.Paper(0, 0, source.width, source.height) else paper.bounds
+    val width = crop.width
+    val height = crop.height
+    val rows = maxOf(1, 16_384 / width)
+
+    fun read(argb: IntArray, y: Int, count: Int) {
+        source.getPixels(argb, 0, width, crop.left, crop.top + y, width, count)
+        paper.enhance(argb, width * count)
+    }
+
+    fun copyTo(target: Bitmap) {
+        val argb = IntArray(width * rows)
+        for (y in 0 until height step rows) {
+            val count = minOf(rows, height - y)
+            read(argb, y, count)
+            target.setPixels(argb, 0, width, 0, y, width, count)
+        }
+    }
+}
+
 /** Each call to open must start a fresh, truncated stream. Publish only after it closes. */
 internal fun writeReceiptPdf(bitmap: Bitmap, automatic: Boolean, open: () -> OutputStream) {
-    // Page size is in points. Both encoders retain every pixel of the source.
-    val scale = 900f / maxOf(bitmap.width, bitmap.height)
-    val w = (bitmap.width * scale).roundToInt().coerceAtLeast(1)
-    val h = (bitmap.height * scale).roundToInt().coerceAtLeast(1)
-    if (automatic && bitmap.config == Bitmap.Config.ARGB_8888 && bitmap.colorSpace?.isSrgb == true &&
-        maxOf(bitmap.width, bitmap.height) <= 4096) {
+    val paper = DetailSample(bitmap).let {
+        PdfPaper(it.gray, it.width, it.height, bitmap.width, bitmap.height)
+    }
+    val aligned = paper.warp?.let { alignForPdf(bitmap, it) }
+    try {
+        val image = PdfRaster(aligned ?: bitmap, paper, aligned != null)
+        val stream = automatic && bitmap.config == Bitmap.Config.ARGB_8888 && bitmap.colorSpace?.isSrgb == true
+        writePage(image, stream, open)
+    } finally {
+        aligned?.recycle()
+    }
+}
+
+private fun alignForPdf(bitmap: Bitmap, warp: ReceiptWarp): Bitmap? {
+    if (OpenCvRuntime.available) return warpReceipt(bitmap, warp)
+    val w = bitmap.width
+    val h = bitmap.height
+    if (maxOf(w, h) > ReceiptRectifier.MAX_SIDE) return null
+    val pixels = IntArray(w * h)
+    bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+    val result = ReceiptRectifier.rectify(pixels, w, h, warp) ?: return null
+    return Bitmap.createBitmap(result.pixels, result.width, result.height, Bitmap.Config.ARGB_8888)
+}
+
+private fun writePage(image: PdfRaster, stream: Boolean, open: () -> OutputStream) {
+    // Set the page proportions after removing the background.
+    val scale = 900f / maxOf(image.width, image.height)
+    val w = (image.width * scale).roundToInt().coerceAtLeast(1)
+    val h = (image.height * scale).roundToInt().coerceAtLeast(1)
+    if (stream && maxOf(image.width, image.height) <= 4096) {
         try {
             open().buffered(32 * 1024).use { output ->
-                if (writeRgbPage(bitmap, w, h, DataOutputStream(output))) return
+                if (writeRgbPage(image, w, h, DataOutputStream(output))) return
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -32,11 +78,20 @@ internal fun writeReceiptPdf(bitmap: Bitmap, automatic: Boolean, open: () -> Out
         }
     }
 
+    val prepared = createBitmap(image.width, image.height)
+    try {
+        image.copyTo(prepared)
+        writeAndroidPage(prepared, w, h, open)
+    } finally {
+        prepared.recycle()
+    }
+}
+
+private fun writeAndroidPage(bitmap: Bitmap, w: Int, h: Int, open: () -> OutputStream) {
     val document = PdfDocument()
     try {
         val page = document.startPage(PdfDocument.PageInfo.Builder(w, h, 1).create())
         try {
-            page.canvas.drawColor(Color.WHITE)
             page.canvas.drawBitmap(bitmap, null, RectF(0f, 0f, w.toFloat(), h.toFloat()),
                 Paint(Paint.FILTER_BITMAP_FLAG))
         } finally {
@@ -55,7 +110,7 @@ private val srgbProfile by lazy {
 }
 
 /** One opaque RGB image. An indirect length keeps the compressed stream off the heap. */
-private fun writeRgbPage(image: Bitmap, w: Int, h: Int, out: DataOutputStream): Boolean {
+private fun writeRgbPage(image: PdfRaster, w: Int, h: Int, out: DataOutputStream): Boolean {
     val offsets = IntArray(8)
     fun begin(id: Int) {
         offsets[id] = out.size()
@@ -73,7 +128,7 @@ private fun writeRgbPage(image: Bitmap, w: Int, h: Int, out: DataOutputStream): 
     // Match Canvas.drawBitmap's source-to-page float scale and the PDF Y axis.
     val sx = w.toFloat() / image.width * image.width
     val sy = h.toFloat() / image.height * image.height
-    val draw = "q 1 0 0 -1 0 $h cm 1 1 1 rg 0 0 $w $h re f $sx 0 0 -$sy 0 $sy cm /Photo Do Q\n"
+    val draw = "q 1 0 0 -1 0 $h cm $sx 0 0 -$sy 0 $sy cm /Photo Do Q\n"
     out.writeBytes("<< /Length ${draw.length} >>\nstream\n${draw}endstream\nendobj\n")
     begin(5)
     out.writeBytes("<< /Type /XObject /Subtype /Image /Width ${image.width} /Height ${image.height} " +
@@ -95,9 +150,9 @@ private fun writeRgbPage(image: Bitmap, w: Int, h: Int, out: DataOutputStream): 
     return true
 }
 
-private fun deflateOpaquePixels(image: Bitmap, out: OutputStream): Boolean {
+private fun deflateOpaquePixels(image: PdfRaster, out: OutputStream): Boolean {
     val width = image.width
-    val rows = 16_384 / width
+    val rows = image.rows
     val argb = IntArray(width * rows)
     val rgb = ByteArray(argb.size * 3)
     val deflater = Deflater(Deflater.BEST_SPEED)
@@ -105,7 +160,7 @@ private fun deflateOpaquePixels(image: Bitmap, out: OutputStream): Boolean {
         val stream = DeflaterOutputStream(out, deflater, 32 * 1024)
         for (y in 0 until image.height step rows) {
             val count = minOf(rows, image.height - y)
-            image.getPixels(argb, 0, width, 0, y, width, count)
+            image.read(argb, y, count)
             var n = 0
             for (i in 0 until count * width) {
                 val color = argb[i]

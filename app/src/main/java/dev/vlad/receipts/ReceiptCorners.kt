@@ -6,7 +6,15 @@ import kotlin.math.min
 
 /** Fits the paper, not the text. Coordinates are pixel boundaries in TL, TR, BR, BL order. */
 object ReceiptCorners {
-    fun find(gray: IntArray, w: Int, h: Int, sheet: ReceiptDetector.Paper): FloatArray? {
+    fun find(gray: IntArray, w: Int, h: Int, sheet: ReceiptDetector.Paper, minThreshold: Int = 0): FloatArray? =
+        fitSheet(gray, w, h, sheet, minThreshold)?.corners
+
+    internal class Fit(val corners: FloatArray, val threshold: Int)
+
+    private class Edges(val left: IntArray, val right: IntArray, val top: IntArray, val bottom: IntArray,
+                        val threshold: Int)
+
+    private fun sampleEdges(gray: IntArray, w: Int, h: Int, sheet: ReceiptDetector.Paper, minThreshold: Int): Edges? {
         require(gray.size == w * h)
         val width = sheet.width
         val height = sheet.height
@@ -32,11 +40,11 @@ object ReceiptCorners {
         val contrast = white - background
         if (contrast < 3) return null
         val transition = (contrast / 2).coerceIn(2, 12)
-        val threshold = (white + background) / 2
-        val tolerance = max(1.75, min(width, height) * 0.008)
+        // A lit strip beside the paper can be brighter than the median rim.
+        val threshold = max(minThreshold, (white + background) / 2)
 
         // Horizontal edges are y(x), vertical edges are x(y), so no vertical slopes divide by zero.
-        fun edge(length: Int, depth: Int, along: Int, across: Int, reverse: Boolean): Line? {
+        fun edge(length: Int, depth: Int, along: Int, across: Int, reverse: Boolean): IntArray {
             val step = if (reverse) -across else across
             val start = if (reverse) origin + (depth - 1) * across else origin
             val samples = IntArray(length) { -1 }
@@ -52,13 +60,76 @@ object ReceiptCorners {
                     j += step
                 }
             }
-            return fit(samples, tolerance)
+            return samples
         }
 
-        val left = edge(height, width, w, 1, false) ?: return null
-        val right = edge(height, width, w, 1, true) ?: return null
-        val top = edge(width, height, 1, w, false) ?: return null
-        val bottom = edge(width, height, 1, w, true) ?: return null
+        return Edges(edge(height, width, w, 1, false), edge(height, width, w, 1, true),
+            edge(width, height, 1, w, false), edge(width, height, 1, w, true), threshold)
+    }
+
+    internal data class Vertex(val x: Float, val y: Float, val horizontalSlope: Float, val verticalSlope: Float)
+
+    /** Fit the two short stretches of paper meeting at each tip independently.
+     * A bowed edge or one hidden tip must not move the other three markers. */
+    internal fun guideVertices(gray: IntArray, w: Int, h: Int, sheet: ReceiptDetector.Paper): List<Vertex?>? {
+        val edges = sampleEdges(gray, w, h, sheet, 0) ?: return null
+        val span = (min(sheet.width, sheet.height) / 4).coerceIn(10, 96)
+        val tolerance = max(1.5, span * .025)
+
+        // The first point reached by a diagonal sweep is near the actual tip,
+        // even when the two extrema of the enclosing box belong to different tips.
+        fun seed(samples: IntArray, reverse: Boolean, far: Boolean): Int? {
+            var best = Int.MAX_VALUE
+            var index: Int? = null
+            for (i in 1 until samples.lastIndex) {
+                val v = samples[i]
+                if (v < 0 || samples[i - 1] < 0 || samples[i + 1] < 0 ||
+                    abs(v - samples[i - 1]) > 2 || abs(v - samples[i + 1]) > 2) continue
+                val score = (if (reverse) -i else i) + (if (far) -v else v)
+                if (score < best) {
+                    best = score
+                    index = i
+                }
+            }
+            return index
+        }
+
+        fun localLine(samples: IntArray, start: Int, reverse: Boolean): Line? {
+            val first = if (reverse) start - span + 1 else start
+            if (first < 0 || first + span > samples.size) return null
+            val line = fit(samples.copyOfRange(first, first + span), tolerance) ?: return null
+            return Line(line.slope, line.intercept - first * line.slope)
+        }
+
+        fun vertex(left: Boolean, top: Boolean): Vertex? {
+            val row = if (top) edges.top else edges.bottom
+            val column = if (left) edges.left else edges.right
+            val sx = seed(row, !left, !top) ?: return null
+            val sy = seed(column, !top, !left) ?: return null
+            val horizontal = localLine(row, sx, !left) ?: return null
+            val vertical = localLine(column, sy, !top) ?: return null
+            val determinant = 1 - vertical.slope * horizontal.slope
+            if (determinant < .5) return null
+            val x = (vertical.intercept + vertical.slope * horizontal.intercept) / determinant
+            val y = horizontal.intercept + horizontal.slope * x
+            val slack = max(5.0, span * .15)
+            if (abs(x - sx - .5) > slack || abs(y - sy - .5) > slack ||
+                x !in -2.0..sheet.width + 2.0 || y !in -2.0..sheet.height + 2.0) return null
+            return Vertex(sheet.left + x.toFloat(), sheet.top + y.toFloat(),
+                horizontal.slope.toFloat(), vertical.slope.toFloat())
+        }
+        return List(4) { i -> vertex(i == 0 || i == 3, i < 2) }.takeIf { it.any { p -> p != null } }
+    }
+
+    internal fun fitSheet(gray: IntArray, w: Int, h: Int, sheet: ReceiptDetector.Paper, minThreshold: Int = 0): Fit? {
+        val edges = sampleEdges(gray, w, h, sheet, minThreshold) ?: return null
+        val width = sheet.width
+        val height = sheet.height
+        val tolerance = max(1.75, min(width, height) * 0.008)
+        val left = fit(edges.left, tolerance) ?: return null
+        val right = fit(edges.right, tolerance) ?: return null
+        val top = fit(edges.top, tolerance) ?: return null
+        val bottom = fit(edges.bottom, tolerance) ?: return null
         val corners = FloatArray(8)
         val margin = tolerance * 2
         for (i in 0..3) {
@@ -82,7 +153,7 @@ object ReceiptCorners {
             min(corners[1], corners[3]) !in 0.0..sheet.top + slack ||
             max(corners[2], corners[4]) !in sheet.right - slack..w.toDouble() ||
             max(corners[5], corners[7]) !in sheet.bottom - slack..h.toDouble()) return null
-        return corners
+        return Fit(corners, edges.threshold)
     }
 
     private fun quantile(histogram: IntArray, rank: Int): Int {

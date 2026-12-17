@@ -15,19 +15,63 @@ internal fun takeBurst(
     active: () -> Boolean,
     done: (List<ByteArray>) -> Unit
 ) {
+    require(count in 1..2)
     val frames = ArrayList<ByteArray>(count)
-    captureFrames(camera, executor, count, active, { frames.add(it.toByteArray()) }) { done(frames) }
+    fun capture(remaining: Int) {
+        captureFrame(camera, executor, active) { frame ->
+            if (frame != null) frames.add(frame.toByteArray())
+            if (remaining > 1) capture(remaining - 1) else done(frames)
+        }
+    }
+    capture(count)
 }
 
 internal fun takeAutoBurst(
     camera: LifecycleCameraController,
     executor: Executor,
     active: () -> Boolean,
+    view: androidx.camera.view.PreviewView,
+    resetLock: () -> Unit,
     pipeline: ShotPipeline,
     timing: CaptureClock,
     done: () -> Unit
 ) {
-    captureFrames(camera, executor, 2, active, { pipeline.offer(it.jpeg()) }, timing, done)
+    fun retry() {
+        captureFrame(camera, executor, active, timing) { frame ->
+            if (frame != null) pipeline.offer(frame.jpeg())
+            done()
+        }
+    }
+
+    fun refocus(targets: List<FocusTarget>, index: Int) {
+        if (index == targets.size) return done()
+        focusReceipt(camera, view, targets[index], hold = true, meterExposure = false) { result ->
+            if (!active()) return@focusReceipt
+            if (result != FocusResult.SUCCESS) {
+                if (result == FocusResult.UNSUPPORTED) retry() else refocus(targets, index + 1)
+                return@focusReceipt
+            }
+            captureFrame(camera, executor, active, timing) { frame ->
+                if (frame != null) pipeline.offer(frame.jpeg())
+                refocus(targets, index + 1)
+            }
+        }
+    }
+
+    captureFrame(camera, executor, active, timing) { frame ->
+        if (frame == null) retry()
+        else pipeline.assessFirst(frame.jpeg()) { plan ->
+            if (!active()) return@assessFirst
+            when {
+                plan.targets.isNotEmpty() -> {
+                    resetLock()
+                    refocus(plan.targets, 0)
+                }
+                plan.retry -> retry()
+                else -> done()
+            }
+        }
+    }
 }
 
 private class FrameStream : ByteArrayOutputStream() {
@@ -36,45 +80,38 @@ private class FrameStream : ByteArrayOutputStream() {
     fun jpeg(): ByteBuffer = ByteBuffer.wrap(buf, 0, count).slice()
 }
 
-private fun captureFrames(
+private fun captureFrame(
     camera: LifecycleCameraController,
     executor: Executor,
-    count: Int,
     active: () -> Boolean,
-    frame: (FrameStream) -> Unit,
     timing: CaptureClock? = null,
-    done: () -> Unit
+    done: (FrameStream?) -> Unit
 ) {
-    require(count in 1..2)
-
-    fun capture(remaining: Int) {
-        if (!active()) return
-        if (remaining == 0) {
-            done()
-            return
-        }
-        val buffer = FrameStream()
-        try {
-            camera.takePicture(ImageCapture.OutputFileOptions.Builder(buffer).build(), executor,
-                object : ImageCapture.OnImageSavedCallback {
-                    override fun onCaptureStarted() {
-                        if (active()) timing?.started(SystemClock.elapsedRealtime())
-                    }
-
-                    override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                        if (!active()) return
-                        if (buffer.size() > 0) frame(buffer)
-                        capture(remaining - 1)
-                    }
-
-                    override fun onError(exception: ImageCaptureException) = capture(remaining - 1)
-                })
-        } catch (_: RuntimeException) {
-            capture(remaining - 1)
-        }
+    if (!active()) return
+    val buffer = FrameStream()
+    var finished = false
+    fun complete(frame: FrameStream?) {
+        if (finished || !active()) return
+        finished = true
+        timing?.received(SystemClock.elapsedRealtime(), frame != null)
+        done(frame)
     }
+    try {
+        camera.takePicture(ImageCapture.OutputFileOptions.Builder(buffer).build(), executor,
+            object : ImageCapture.OnImageSavedCallback {
+                override fun onCaptureStarted() {
+                    if (!finished && active()) timing?.started(SystemClock.elapsedRealtime())
+                }
 
-    capture(count)
+                override fun onImageSaved(output: ImageCapture.OutputFileResults) =
+                    complete(buffer.takeIf { it.size() > 0 })
+
+                override fun onError(exception: ImageCaptureException) = complete(null)
+            })
+    } catch (error: RuntimeException) {
+        if (finished) throw error
+        complete(null)
+    }
 }
 
 /** One shutter press requests a near-top and a near-bottom reading on a fixed stand. */

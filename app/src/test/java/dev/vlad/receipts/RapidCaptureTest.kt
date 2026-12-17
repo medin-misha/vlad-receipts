@@ -42,8 +42,9 @@ class RapidCaptureTest {
 
     @Test fun rapidWindowNeedsFreshLensEvidenceAndThreeStableLightSamples() {
         val gate = reused()
-        for (t in 120L..240L step 60) assertEquals(State.EXPOSURE, gate.feed(t))
-        assertEquals(State.CAPTURE, gate.feed(300))
+        // Stability is satisfied at 180 ms, but the third fresh exposure arrives at 240 ms.
+        for (t in 120L..180L step 60) assertEquals(State.EXPOSURE, gate.feed(t))
+        assertEquals(State.CAPTURE, gate.feed(240))
         assertNotNull(gate.focus?.measured)
 
         val unknown = reused()
@@ -53,8 +54,8 @@ class RapidCaptureTest {
 
     @Test fun staleLockChangedDistanceAndMovementCannotPassFastPath() {
         val gate = reused()
-        for (t in 120L..240L step 60) gate.feed(t)
-        assertEquals(State.FOCUSING, gate.feed(300, lens(300).copy(distance = 4f)))
+        for (t in 120L..180L step 60) gate.feed(t)
+        assertEquals(State.FOCUSING, gate.feed(240, lens(240).copy(distance = 4f)))
         assertEquals(FocusPass.RETRY, gate.focus?.pass)
         assertNull(gate.captured)
         val moving = reused()
@@ -142,6 +143,19 @@ class RapidCaptureTest {
         assertEquals(State.CAPTURE, gate.feed(630, gray = before))
     }
 
+    @Test fun failedFirstRequestDoesNotCountAsAPhoto() {
+        val timing = CaptureClock()
+        timing.requested(110, true, true)
+        timing.received(210, false)
+        timing.received(310, true)
+        timing.reading(350)
+        timing.saving(410)
+        val result = timing.finish(500)
+        assertEquals(1, result.photos)
+        assertEquals(200L, result.burst)
+        assertEquals(40L, result.selection)
+    }
+
     @Test fun elapsedTimesStartAtNewPaperAndAvoidDoubleCountingThePair() {
         val timing = CaptureClock()
         timing.preview(10, State.SEARCHING, true, false)
@@ -152,11 +166,12 @@ class RapidCaptureTest {
         timing.preview(600, State.CAPTURE, true, false)
         timing.requested(610, true, true)
         timing.started(655)
+        timing.received(750, true)
         timing.started(801)
-        timing.received(930)
+        timing.received(930, true)
         timing.reading(960)
         timing.saving(1220)
         assertEquals(CaptureTimings(60, 120, 130, 310, 355, 320, 30, 260, 100, 1020,
-            1, true, true), timing.finish(1320))
+            1, true, true, 2), timing.finish(1320))
     }
 }

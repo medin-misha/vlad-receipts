@@ -13,7 +13,7 @@ internal class StabilityWindow {
         // a single pair of frames. Tripod reuse must be valid at shutter time.
         if (!steady || last < 0 || gap !in 1L..150L) rapidStart = now
         last = now
-        return now - start >= 450L || (tripod && now - rapidStart >= 300L)
+        return now - start >= 450L || (tripod && now - rapidStart >= 180L)
     }
 
     fun reset() {

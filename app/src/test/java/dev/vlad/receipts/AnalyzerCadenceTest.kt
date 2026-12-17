@@ -5,6 +5,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AnalyzerCadenceTest {
+    @Test fun rapidSearchAfterSaveSurvivesSheetRemovalWithoutExtendingTheDeadline() {
+        val waiting = AnalyzerCadence(lastSaveMs = 5_000)
+        assertTrue(waiting.accept(5_020, null))
+        assertFalse(waiting.accept(5_079, State.WAITING, paper = true))
+        assertTrue(waiting.accept(5_080, State.WAITING, paper = true))
+
+        // Removing the paper replaces AnalysisRun, but the save time stays the same.
+        val searching = AnalyzerCadence(lastSaveMs = 5_000)
+        assertTrue(searching.accept(7_880, null))
+        assertTrue(searching.accept(7_940, State.SEARCHING))
+        assertFalse(searching.accept(8_000, State.SEARCHING))
+        assertTrue(searching.accept(8_085, State.SEARCHING))
+        assertTrue(searching.accept(8_145, State.SEARCHING, paper = true))
+    }
+
     @Test fun firstFrameIsImmediateAndSkippedFramesDoNotPostponeTheNextSample() {
         val cadence = AnalyzerCadence()
         assertTrue(cadence.accept(0, null))

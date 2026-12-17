@@ -58,7 +58,7 @@ class ScanPipelineTest {
         val passes = mutableSetOf<FocusPass>()
         for (i in 0..40) {
             val gray = IntArray(original.size) { original[it] + random.nextInt(-6, 7) }
-            val seen = detector.observe(gray, 320, 640, PaperContour::find)
+            val seen = detector.observe(gray, 320, 640)
             val box = requireNotNull(seen.box)
             val jitter = if (i % 2 == 0) 7 else 0
             val state = shutter.update(gray, 320, 640, seen.copy(box = box.copy(bottom = box.bottom + jitter)), 160L * i)
@@ -120,6 +120,41 @@ class ScanPipelineTest {
         for (bitmap in listOf(sharp, blurred, first, second, result)) bitmap.recycle()
     }
 
+    @Test fun threeFocusPlanesAlignWithoutChangingRowsOrAcceptingNewDigits() {
+        assertTrue(OpenCvRuntime.available)
+        val sharp = roll(1200)
+        val blurred = createBitmap(480, 1200)
+        val mat = Mat()
+        try {
+            Utils.bitmapToMat(sharp, mat)
+            Imgproc.GaussianBlur(mat, mat, Size(7.0, 7.0), 1.0)
+            Utils.matToBitmap(mat, blurred)
+        } finally {
+            mat.release()
+        }
+        fun plane(index: Int): Bitmap {
+            val photo = blurred.copy(Bitmap.Config.ARGB_8888, true)
+            val area = android.graphics.Rect(0, index * 400 + 4, 480, (index + 1) * 400 + 4)
+            area.bottom = minOf(1200, area.bottom)
+            Canvas(photo).drawBitmap(sharp, area, area, null)
+            return photo
+        }
+        val first = plane(0)
+        val middle = plane(1)
+        val last = plane(2)
+        val moved = createBitmap(480, 1200)
+        Canvas(moved).apply {
+            drawColor(Color.rgb(228, 228, 228))
+            drawBitmap(middle, 3f, -2f, null)
+        }
+        val pair = checkNotNull(sharperBands(first, moved))
+        val result = checkNotNull(sharperBands(pair, last))
+        assertTrue(result.sameAs(sharp))
+        Canvas(last).drawText("9", 310f, 1040f, ink)
+        assertNull(sharperBands(pair, last))
+        for (bitmap in listOf(sharp, blurred, first, middle, last, moved, pair, result)) bitmap.recycle()
+    }
+
     @Test fun inkSurvivesCorrectionAndLocalOcr() {
         assertTrue(OpenCvRuntime.available)
         val source = createBitmap(720, 1440)
@@ -128,10 +163,13 @@ class ScanPipelineTest {
         val page = roll(1200)
         canvas.drawBitmap(page, 120f, 120f, null)
         val sample = source.luma()
-        assertNotNull(PaperContour.find(sample, 720, 1440))
+        assertNotNull(ReceiptDetector().find(sample, 720, 1440))
         val scan = automaticScan(source)
         assertEquals(Quality.CLEAR, scan.quality)
-        assertTrue(scan.image.width in 480..510 && scan.image.height in 1200..1230)
+        assertEquals(510, scan.image.width)
+        assertEquals(1230, scan.image.height)
+        assertEquals(Color.DKGRAY, scan.image.getPixel(14, 400))
+        assertEquals(page.getPixel(0, 385), scan.image.getPixel(15, 400))
         val client = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         try {
             assertNotNull(readAutomatic(scan.image, client))

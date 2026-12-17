@@ -1,6 +1,7 @@
 package dev.vlad.receipts
 
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -39,6 +40,82 @@ class ReceiptCornersTest {
         val rotated = floatArrayOf(108f, 24f, 320f, 69f, 240f, 452f, 28f, 407f)
         for (points in listOf(trapezoid, rotated)) {
             assertArrayEquals(points, find(render(points)), 1f)
+        }
+    }
+
+    @Test fun guideFollowsTheSlopingEdgesClockwiseFromScreenTopLeft() {
+        val image = render(trapezoid)
+        val seen = ReceiptDetector().observe(image, w, h)
+        fun check(rotation: Int, expected: FloatArray) {
+            val guide = checkNotNull(PreviewViewport(w, h, rotation).outline(image, seen))
+            val sideways = rotation % 180 != 0
+            val points = (0..3).flatMap {
+                val p = checkNotNull(guide.map(it, if (sideways) 960f else 720f, if (sideways) 720f else 960f))
+                listOf(p.x / 2, p.y / 2)
+            }
+            assertArrayEquals(expected, points.toFloatArray(), 1f)
+        }
+        check(0, trapezoid)
+        check(90, floatArrayOf(62f, 50f, 428f, 95f, 450f, 268f, 43f, 310f))
+        check(180, floatArrayOf(50f, 43f, 310f, 62f, 265f, 428f, 92f, 450f))
+        check(270, floatArrayOf(30f, 92f, 437f, 50f, 418f, 310f, 52f, 265f))
+    }
+
+    @Test fun guideStaysAtRestWithoutABoundedPrintedSheet() {
+        val image = render(straight)
+        val seen = ReceiptDetector().observe(image, w, h)
+        val viewport = PreviewViewport(w, h, 0)
+        assertNull(viewport.outline(image, seen.copy(printed = false)))
+        assertNull(viewport.outline(image, seen.copy(clipped = true)))
+        assertNull(viewport.outline(image, seen.copy(box = null)))
+        assertNull(viewport.outline(image, seen.copy(box = ReceiptDetector.Paper(0, 0, w, h))))
+        assertNull(viewport.outline(IntArray(w * h) { 200 }, seen))
+    }
+
+    @Test fun movingOneTipInsideTheSameBoxMovesOnlyItsMarker() {
+        val viewport = PreviewViewport(w, h, 0)
+        for (moved in 0..3) {
+            val points = straight.copyOf()
+            points[2 * moved] += if (moved == 0 || moved == 3) 38f else -38f
+            points[2 * moved + 1] += if (moved < 2) 28f else -28f
+            val image = render(points)
+            val seen = ReceiptDetector().observe(image, w, h)
+            assertEquals(ReceiptDetector.Paper(70, 35, 290, 445), seen.box)
+            val guide = checkNotNull(viewport.outline(image, seen))
+            for (i in 0..3) {
+                val tip = checkNotNull(guide.map(i, w.toFloat(), h.toFloat()))
+                assertEquals(points[2 * i], tip.x, 1f)
+                assertEquals(points[2 * i + 1], tip.y, 1f)
+            }
+        }
+    }
+
+    @Test fun oneMissingCornerDoesNotMoveTheOtherThreeToTheBoundingBox() {
+        val image = render(trapezoid)
+        // A diagonal cut hides only the top-left tip.
+        for (y in 0 until 190) for (x in 0 until 190 - y) image[y * w + x] = 65
+        val seen = ReceiptDetector().observe(image, w, h)
+        val guide = checkNotNull(PreviewViewport(w, h, 0).outline(image, seen))
+        assertNull(guide.map(0, w.toFloat(), h.toFloat()))
+        for (i in 1..3) {
+            val tip = checkNotNull(guide.map(i, w.toFloat(), h.toFloat()))
+            assertEquals(trapezoid[2 * i], tip.x, 1f)
+            assertEquals(trapezoid[2 * i + 1], tip.y, 1f)
+        }
+    }
+
+    @Test fun bowedSideDoesNotOverrideTheActualTips() {
+        val image = render(trapezoid)
+        for (y in 125..344) for (x in 25..102) {
+            image[y * w + x] = if (x < 32 + y % 30) 65 else 220
+        }
+        val seen = ReceiptDetector().observe(image, w, h)
+        assertNull(ReceiptCorners.find(image, w, h, checkNotNull(seen.box)))
+        val guide = checkNotNull(PreviewViewport(w, h, 0).outline(image, seen))
+        for (i in 0..3) {
+            val tip = checkNotNull(guide.map(i, w.toFloat(), h.toFloat()))
+            assertEquals(trapezoid[2 * i], tip.x, 1f)
+            assertEquals(trapezoid[2 * i + 1], tip.y, 1f)
         }
     }
 

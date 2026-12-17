@@ -20,12 +20,16 @@ internal class ReceiptMotion(private val useOpenCv: Boolean = true) {
     private var width = 0
     private var previousBox: Paper? = null
 
+    var outlineChanged = false
+        private set
+
     /** A hint for retaining a pending AF request. Never counts as a steady frame. */
     var focusBreathing = false
         private set
 
     fun reset() {
         previousBox = null
+        outlineChanged = false
         focusBreathing = false
     }
 
@@ -37,9 +41,24 @@ internal class ReceiptMotion(private val useOpenCv: Boolean = true) {
             reset()
         }
         val old = previousBox
-        val steady = old != null &&
+        outlineChanged = false
+        val steady = when {
+            old == null -> false
             sameSpan(old.left - box.left, old.right - box.right, box.width) &&
-            sameSpan(old.top - box.top, old.bottom - box.bottom, box.height) && compare(gray, box)
+                sameSpan(old.top - box.top, old.bottom - box.bottom, box.height) -> compare(gray, box)
+            // Focus and exposure can expand or shrink a small bright outline.
+            // Compare only the shared interior at fixed sensor coordinates.
+            old.compact && box.compact && box.width < w && box.height < h &&
+                old.width < w && old.height < h &&
+                centeredResize(old.left - box.left, old.right - box.right, box.width) &&
+                centeredResize(old.top - box.top, old.bottom - box.bottom, box.height) ->
+                compare(gray, Paper(max(old.left, box.left), max(old.top, box.top),
+                    minOf(old.right, box.right), minOf(old.bottom, box.bottom)))
+            else -> {
+                outlineChanged = true
+                false
+            }
+        }
         focusBreathing = !steady && old != null &&
             abs(old.left - box.left) <= 2 && abs(old.right - box.right) <= 2 &&
             abs(old.top - box.top) <= 2 && abs(old.bottom - box.bottom) <= 2 &&
@@ -57,6 +76,9 @@ internal class ReceiptMotion(private val useOpenCv: Boolean = true) {
         val b = abs(end)
         return minOf(a, b) <= 3 && maxOf(a, b) <= (length / 16).coerceIn(3, 20)
     }
+
+    private fun centeredResize(start: Int, end: Int, length: Int): Boolean =
+        abs(start + end) <= 6 && max(abs(start), abs(end)) <= (length / 10).coerceIn(4, 20)
 
     // During a focus sweep the fine edges can disappear while the text blocks remain
     // in the same places. Compare both scales only on an otherwise rejected frame.

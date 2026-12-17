@@ -41,6 +41,7 @@ dependencies {
     implementation("androidx.camera:camera-camera2:$cameraX")
     implementation("androidx.camera:camera-lifecycle:$cameraX")
     implementation("androidx.camera:camera-view:$cameraX")
+    implementation("androidx.concurrent:concurrent-futures-ktx:1.1.0")
     implementation("org.opencv:opencv:4.14.0")
     implementation("com.google.mlkit:text-recognition:16.0.1")
     androidTestImplementation("androidx.test:runner:1.6.2")

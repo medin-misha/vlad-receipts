@@ -4,7 +4,8 @@ package dev.vlad.receipts
 internal data class CaptureTimings(
     val finding: Long, val focusing: Long, val exposure: Long, val request: Long,
     val firstFrame: Long?, val burst: Long, val selection: Long, val reading: Long,
-    val saving: Long, val total: Long, val attempts: Int, val reused: Boolean, val fixedLight: Boolean
+    val saving: Long, val total: Long, val attempts: Int, val reused: Boolean, val fixedLight: Boolean,
+    val photos: Int
 )
 
 internal class CaptureClock {
@@ -17,6 +18,7 @@ internal class CaptureClock {
     private var read = -1L
     private var save = -1L
     private var attempts = 0
+    private var photos = 0
     private var reused = false
     private var fixed = false
 
@@ -47,7 +49,10 @@ internal class CaptureClock {
     }
 
     fun started(now: Long) { if (first < 0) first = now }
-    fun received(now: Long) { burstEnd = now }
+    fun received(now: Long, hasPhoto: Boolean) {
+        burstEnd = now
+        if (hasPhoto) photos++
+    }
     fun reading(now: Long) { read = now }
     fun saving(now: Long) { save = now }
 
@@ -57,6 +62,6 @@ internal class CaptureClock {
         val ready = settled.coerceIn(af, trigger)
         return CaptureTimings(af - begin, ready - af, trigger - ready, trigger - begin,
             first.takeIf { it >= trigger }?.minus(begin), burstEnd - trigger, read - burstEnd,
-            save - read, now - save, now - begin, attempts, reused, fixed)
+            save - read, now - save, now - begin, attempts, reused, fixed, photos)
     }
 }

@@ -7,6 +7,8 @@ internal class ExposureWindow {
     private val histogram = IntArray(256)
     private var older = -1
     private var freshNeeded = 3
+    private var focusedCount = 0
+    private var alternating = 0
     var level = -1
         private set
     var lockable = false
@@ -16,15 +18,25 @@ internal class ExposureWindow {
         older = -1
         level = -1
         freshNeeded = 3
+        focusedCount = 0
+        alternating = 0
         lockable = false
     }
 
     /** A converged window during AF can supply one sample, never the final two. */
-    fun stable(gray: IntArray, w: Int, box: Paper, focused: Boolean = true): Boolean {
+    fun stable(
+        gray: IntArray, w: Int, box: Paper, focused: Boolean = true, allowFlicker: Boolean = false
+    ): Boolean {
         val current = paperLevel(gray, w, box)
         // Check the whole range so a gradual exposure adjustment still delays capture.
         val low = minOf(older, level, current)
-        val steady = low >= 0 && maxOf(older, level, current) - low <= 8
+        val high = maxOf(older, level, current)
+        val steady = low >= 0 && high - low <= 8
+        // Some lights alternate between two levels indefinitely. Require five
+        // focused samples (A B A B A), never a drift or a single flash.
+        focusedCount = if (focused && lockable) focusedCount + 1 else 0
+        alternating = if (focusedCount >= 3 && low >= 128 && high <= 245 &&
+            high - low in 9..16 && abs(current - older) <= 3) alternating + 1 else 0
         older = level
         level = current
         freshNeeded = when {
@@ -32,7 +44,7 @@ internal class ExposureWindow {
             steady -> 2
             else -> 3
         }
-        return steady && freshNeeded == 0
+        return freshNeeded == 0 && (steady || (allowFlicker && alternating >= 3))
     }
 
     fun matches(reference: Int) = lockable && abs(level - reference) <= 16
