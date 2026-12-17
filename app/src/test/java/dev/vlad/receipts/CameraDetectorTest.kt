@@ -1,0 +1,84 @@
+package dev.vlad.receipts
+
+import dev.vlad.receipts.ReceiptDetector.Paper
+import org.junit.Assert.*
+import org.junit.Test
+
+class CameraDetectorTest {
+    private val w = 640
+    private val h = 960
+    private val slip = Paper(264, 422, 320, 492)
+
+    private fun photo(ink: Int) = IntArray(w * h) {
+        val x = it % w - slip.left
+        val y = it / w - slip.top
+        when {
+            x !in 0 until slip.width || y !in 0 until slip.height -> 60
+            x in 6..49 && y in 7..62 && y % 10 < 4 && x % 6 < 2 -> ink
+            else -> 220
+        }
+    }
+
+    @Test fun smallMaskRefinesToOriginalPixelsEvenBelowOnePercent() {
+        val gray = photo(40)
+        assertFalse(ReceiptDetector().observe(gray, w, h).printed)
+        val detector = CameraDetector { _, _, _ -> Paper(264, 420, 320, 492) }
+        val seen = detector.observe(gray, w, h)
+        assertEquals(slip, seen.box)
+        assertTrue(seen.printed)
+        assertNull(detector.zoomHint)
+    }
+
+    @Test fun blurryHintCanRequestZoomButCannotReleaseTheShutter() {
+        val gray = photo(208)
+        val detector = CameraDetector { _, _, _ -> slip }
+        val zoom = AutoZoom(1f, 4f)
+        val shutter = AutoShutter()
+        for (now in 0L..900L step 90) {
+            val seen = detector.observe(gray, w, h)
+            assertFalse(seen.printed)
+            val requested = zoom.update(seen, gray, w, h, now) { detector.zoomHint }
+            if (now == 180L) assertEquals(2.5f, requested)
+            assertNotEquals(AutoShutter.State.CAPTURE, shutter.update(gray, w, h, seen, now))
+        }
+    }
+
+    @Test fun emptyPredictionPreservesFallbackAndDoesNotReuseLastHint() {
+        var guess: Paper? = slip
+        val detector = CameraDetector { _, _, _ -> guess }
+        detector.observe(photo(202), w, h)
+        assertNotNull(detector.zoomHint)
+        guess = null
+        val blank = IntArray(w * h) { 70 }
+        assertEquals(ReceiptDetector().observe(blank, w, h), detector.observe(blank, w, h))
+        assertNull(detector.zoomHint)
+    }
+
+    @Test fun blankPaperDoesNotGetDirectedZoomEvenIfModelIsConfident() {
+        val detector = CameraDetector { _, _, _ -> slip }
+        val seen = detector.observe(photo(220), w, h)
+        assertFalse(seen.printed)
+        assertNull(detector.zoomHint)
+    }
+
+    @Test fun neverZoomIntoAnAlreadyClippedRoll() {
+        val gray = IntArray(w * h) { if (it % w in 190..449 && it / w < 820) 220 else 40 }
+        val detector = CameraDetector { _, _, _ -> slip }
+        assertTrue(detector.observe(gray, w, h).clipped)
+        assertNull(detector.zoomHint)
+    }
+
+    @Test fun mapLargestConfidentComponentBackToSensorWithoutJoiningNoise() {
+        val mask = ReceiptMask()
+        fun scene(left: Int, probability: Float) = FloatArray(80 * 80) {
+            when {
+                it % 80 in left until left + 8 && it / 80 in 36..42 -> probability
+                it % 80 in 50..53 && it / 80 in 31..34 -> .98f
+                else -> .02f
+            }
+        }
+        assertEquals(Paper(264, 432, 328, 516), mask.bounds(scene(33, .9f), w, h))
+        assertNull(mask.bounds(scene(0, .9f), w, h))
+        assertNull(mask.bounds(FloatArray(6400) { .55f }, w, h))
+    }
+}

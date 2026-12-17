@@ -27,25 +27,25 @@ internal class SmallReceiptProbe {
             !seen.printed && !hasFaintInk(center, width, box)) return null
         return Paper(box.left + x, box.top + y, box.right + x, box.bottom + y)
     }
+}
 
-    // Defocus can erase the sharp strokes required by the shutter. Look for
-    // darker marks with lighter paper on both sides, away from the border.
-    private fun hasFaintInk(gray: IntArray, w: Int, box: Paper): Boolean {
-        val dx = maxOf(3, box.width / 8)
-        val dy = maxOf(3, box.height / 8)
-        var horizontal = 0
-        var vertical = 0
-        for (y in box.top + dy until box.bottom - dy) {
-            for (x in box.left + dx until box.right - dx) {
-                val i = y * w + x
-                val light = gray[i] + 16
-                if (gray[i - 3] >= light && gray[i + 3] >= light) horizontal++
-                if (gray[i - 3 * w] >= light && gray[i + 3 * w] >= light) vertical++
-                if (minOf(horizontal, vertical) >= 16) return true
-            }
+// Defocus can erase the sharp strokes required by the shutter. Look for
+// darker marks with lighter paper on both sides, away from the border.
+internal fun hasFaintInk(gray: IntArray, w: Int, box: Paper, contrast: Int = 16): Boolean {
+    val dx = maxOf(3, box.width / 8)
+    val dy = maxOf(3, box.height / 8)
+    var horizontal = 0
+    var vertical = 0
+    for (y in box.top + dy until box.bottom - dy) {
+        for (x in box.left + dx until box.right - dx) {
+            val i = y * w + x
+            val light = gray[i] + contrast
+            if (gray[i - 3] >= light && gray[i + 3] >= light) horizontal++
+            if (gray[i - 3 * w] >= light && gray[i + 3 * w] >= light) vertical++
+            if (minOf(horizontal, vertical) >= 16) return true
         }
-        return false
     }
+    return false
 }
 
 /** Kept on the analyzer thread across crop changes. A failed search should

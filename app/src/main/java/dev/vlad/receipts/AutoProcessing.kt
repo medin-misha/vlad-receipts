@@ -75,7 +75,7 @@ private fun corrected(source: Bitmap, detail: DetailSample, onSheet: (FloatArray
     val w = detail.width
     val h = detail.height
     val gray = detail.gray
-    val detector = ReceiptDetector()
+    val detector = CameraDetector()
     val seen = detector.observe(gray, w, h)
     if (seen.clipped) return null
     val sheet = seen.box ?: return source

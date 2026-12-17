@@ -181,7 +181,7 @@ class ReceiptDetector {
         return if (ReceiptCorners.find(gray, w, h, inner) != null) inner else found
     }
 
-    private fun hasOutsideInk(
+    internal fun hasOutsideInk(
         gray: IntArray, w: Int, outer: Paper, inner: Paper, checkStrokes: Boolean = false,
         paperFloor: Int = 0
     ): Boolean {

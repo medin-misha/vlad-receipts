@@ -54,7 +54,7 @@ internal class AnalysisRun(
 /** CameraX keeps the same analyzer and buffers across the whole batch. A new
  * run is needed only after a shot, interruption or explicit duplicate reset. */
 internal class ReceiptAnalyzer(private val lens: LensMonitor) : ImageAnalysis.Analyzer {
-    private val detector = ReceiptDetector()
+    private val detector = CameraDetector()
     private val probe = SmallReceiptProbe()
     private var gray = IntArray(0)
     @Volatile var run: AnalysisRun? = null
@@ -76,7 +76,9 @@ internal class ReceiptAnalyzer(private val lens: LensMonitor) : ImageAnalysis.An
             val detected = if (current.sections) detector.section(gray, w, h)
                 else detector.observe(gray, w, h)
             if (current !== run) return
-            val ratio = current.zoom?.update(detected, gray, w, h, now) { probe.find(gray, w, h, detected.box) }
+            val ratio = current.zoom?.update(detected, gray, w, h, now) {
+                detector.zoomHint ?: probe.find(gray, w, h, detected.box)
+            }
             if (ratio != null) {
                 // Ignore all frames until the camera acknowledges the new crop
                 // and the viewfinder starts a fresh focus and stability window.
