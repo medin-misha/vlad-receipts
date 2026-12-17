@@ -58,57 +58,6 @@ class CameraDetectorTest {
         assertEquals(4, calls)
     }
 
-    @Test fun torchOnWoodDoesNotHideTheEndsOfATiltedRollWithAFoldedCorner() {
-        val width = 591
-        val height = 1280
-        val hint = Paper(175, 96, 420, 1024)
-        fun scene(cut: Boolean, prices: Boolean, shade: Int): IntArray {
-            val noise = java.util.Random(42)
-            return IntArray(width * height) {
-                val x = it % width
-                val y = it / width
-                val u = x - 175 - y / 18
-                val v = y - 112 + x / 19
-                val d = (y - 610) / 520.0
-                val sheet = u in 0..188 && v < 925 && (cut || v >= 0) && (cut || u - v < 163)
-                val light = when {
-                    prices && y in 501..899 && x in 441..549 && y % 25 < 9 && x % 7 < 3 -> 40.0
-                    sheet && v % 28 < 9 && u in 17..169 && u % 10 < 3 -> 64.0
-                    sheet -> 219 - shade * d * d
-                    y > 1090 - x / 18 -> 103.0
-                    else -> maxOf(42.0, 182 - (if (shade == 42) 90 else 68) * d * d +
-                        13 * (x - 300) / 300.0) + 6 * kotlin.math.sin(y / 4.0 + x / 52.0)
-                }
-                (light + noise.nextGaussian() * (if (sheet) 4 else 7)).toInt().coerceIn(0, 255)
-            }
-        }
-        for (shade in listOf(42, 70)) {
-            val frame = scene(false, false, shade)
-            val rotated = IntArray(frame.size) { frame[(height - 1 - it % height) * width + it / height] }
-            for ((pixels, stride) in listOf(frame to width, rotated to height)) {
-                val detector = CameraDetector { _, _, _ ->
-                    if (stride == width) hint else Paper(256, 175, 1184, 420)
-                }
-                val seen = detector.observe(pixels, stride, pixels.size / stride)
-                assertFalse(seen.clipped)
-                assertTrue(seen.printed)
-                val paper = requireNotNull(seen.box)
-                assertTrue("$paper", paper.isLongRoll(stride, pixels.size / stride))
-                assertNull(detector.clippedSheet)
-                val gate = AutoShutter()
-                for (time in 0L..600L step 60) {
-                    if (gate.update(pixels, stride, pixels.size / stride, seen, time) == AutoShutter.State.CAPTURE)
-                        break
-                    gate.focus?.result = FocusResult.SUCCESS
-                }
-                assertNotNull(gate.captured)
-            }
-        }
-        val detector = CameraDetector { _, _, _ -> hint }
-        assertTrue(detector.observe(scene(true, false, 70), width, height).clipped)
-        assertTrue(detector.observe(scene(false, true, 42), width, height).clipped)
-    }
-
     @Test fun smallMaskRefinesToOriginalPixelsEvenBelowOnePercent() {
         val gray = photo(40)
         assertFalse(ReceiptDetector().observe(gray, w, h).printed)

@@ -64,10 +64,7 @@ internal class CameraDetector(
         zoomHint = null
         val seen = frame.observe(gray, w, h)
         if (cadence != null && !cadence.needsModel(gray, w, h, seen, now)) return seen
-        if (seen.clipped) {
-            val hint = segment(gray, w, h)?.takeIf { it.isLongRoll(w, h) } ?: return seen
-            return frame.recoverRoll(gray, w, h, hint) ?: seen
-        }
+        if (seen.clipped) return seen
         val result = refineObservation(gray, w, h, seen)
         if (result !== seen) cadence?.reset()
         return result
