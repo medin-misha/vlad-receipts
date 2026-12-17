@@ -94,7 +94,7 @@ internal class ReceiptMask {
         for (start in prob.indices) {
             if (prob[start] < .5f) continue
             var count = 0
-            var confidence = 0f
+            var confidence = 0.0
             fun visit(i: Int) {
                 if (prob[i] >= .5f) {
                     queue[count++] = i
@@ -121,7 +121,7 @@ internal class ReceiptMask {
                 if (y > 0) visit(i - n)
                 if (y + 1 < n) visit(i + n)
             }
-            if (count < 16 || count <= largest || confidence < count * .78f) continue
+            if (count < 16 || count <= largest || (confidence / count).toFloat() < .70f) continue
             largest = count
             // Never zoom toward a fragment when the dominant sheet crosses the frame.
             best = if (x0 == 0 || y0 == 0 || x1 == n || y1 == n ||

@@ -68,6 +68,21 @@ class CameraDetectorTest {
         assertNull(detector.zoomHint)
     }
 
+    @Test fun acceptsMeanMaskConfidenceStartingAtSeventyPercent() {
+        val mask = ReceiptMask()
+        fun bounds(low: Float, high: Float) = mask.bounds(FloatArray(80 * 80) {
+            when {
+                it % 80 !in 30..39 || it / 80 !in 20..39 -> 0f
+                it % 2 == 0 -> low
+                else -> high
+            }
+        }, w, h)
+        val expected = Paper(240, 240, 320, 480)
+        assertEquals(expected, bounds(.70f, .70f))
+        assertEquals(expected, bounds(.60f, .80f))
+        assertNull(bounds(.60f, .79f))
+    }
+
     @Test fun mapLargestConfidentComponentBackToSensorWithoutJoiningNoise() {
         val mask = ReceiptMask()
         fun scene(left: Int, probability: Float) = FloatArray(80 * 80) {
