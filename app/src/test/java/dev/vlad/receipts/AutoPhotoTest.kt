@@ -101,8 +101,8 @@ class AutoPhotoTest {
                 assertEquals(State.FOCUSING, step(150))
                 val request = requireNotNull(gate.focus)
                 assertEquals(FocusPass.TEXT, request.pass)
-                assertTrue((request.target.x * stride).toInt() in box.left until box.right)
-                assertTrue((request.target.y * rows).toInt() in box.top until box.bottom)
+                assertEquals((box.left + box.right) / (2f * stride), request.target.x, .0001f)
+                assertEquals((box.top + box.bottom) / (2f * rows), request.target.y, .0001f)
                 request.result = FocusResult.SUCCESS
                 assertEquals(State.EXPOSURE, step(300))
                 assertEquals(State.EXPOSURE, step(450))
@@ -739,6 +739,14 @@ class AutoPhotoTest {
             feed(gate, image(paper = if (i % 2 == 0) 220 else 208), 600L + 150L * i))
         assertEquals(State.EXPOSURE, feed(gate, image(paper = 220), 1950))
         assertEquals(State.CAPTURE, feed(gate, image(paper = 220), 2100))
+    }
+
+    @Test fun smallNarrowSlipsUseThePaperCenterEvenWhenOffAxis() {
+        val box = ReceiptDetector.Paper(80, 90, 132, 198)
+        assertTrue(box.centerFocus(w, h))
+        assertEquals(FocusTarget(106f / w, 144f / h), FocusTarget.locate(image(), w, h, box))
+        assertFalse(ReceiptDetector.Paper(0, 0, w, h).centerFocus(w, h))
+        assertFalse(ReceiptDetector.Paper(60, 25, 150, 455).centerFocus(w, h))
     }
 
     @Test fun focusesOnPrintAndRotatesCoordinates() {

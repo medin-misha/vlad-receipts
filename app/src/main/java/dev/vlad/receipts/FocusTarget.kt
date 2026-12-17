@@ -8,6 +8,11 @@ import org.opencv.core.Mat
 import org.opencv.core.MatOfPoint
 import org.opencv.imgproc.Imgproc
 
+/** Keep the same policy for AF on the preview and extra exposures on the JPEG.
+ * The whole-frame text fallback also represents a partial long receipt. */
+internal fun Paper.centerFocus(w: Int, h: Int): Boolean =
+    width < w && height < h && (compact || width * 2 <= w && height * 2 <= h)
+
 /** Normalized coordinates in the unrotated analysis crop. */
 internal data class FocusTarget(val x: Float, val y: Float) {
     fun rotated(degrees: Int): FocusTarget = when (degrees) {
@@ -22,7 +27,8 @@ internal data class FocusTarget(val x: Float, val y: Float) {
         fun locate(gray: IntArray, w: Int, h: Int, box: Paper, avoid: FocusTarget? = null): FocusTarget {
             val center = FocusTarget((box.left + box.right) / (2f * w), (box.top + box.bottom) / (2f * h))
             val short = minOf(box.width, box.height)
-            if (short < 8) return center
+            // Only move to a high-contrast stroke if metering at the center failed.
+            if (short < 8 || avoid == null && box.centerFocus(w, h)) return center
             val dx = maxOf(1, box.width / 12)
             val dy = maxOf(1, box.height / 12)
             val area = Paper(box.left + dx, box.top + dy, box.right - dx, box.bottom - dy)

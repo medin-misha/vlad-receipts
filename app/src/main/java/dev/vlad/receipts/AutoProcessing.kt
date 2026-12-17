@@ -71,7 +71,9 @@ internal class DetailSample(source: Bitmap) {
 }
 
 /** Detect on a small copy, then sample the original only once to correct perspective. */
-private fun corrected(source: Bitmap, detail: DetailSample, onSheet: (FloatArray) -> Unit): Bitmap? {
+private fun corrected(
+    source: Bitmap, detail: DetailSample, onSheet: (FloatArray, Boolean) -> Unit
+): Bitmap? {
     val w = detail.width
     val h = detail.height
     val gray = detail.gray
@@ -90,7 +92,7 @@ private fun corrected(source: Bitmap, detail: DetailSample, onSheet: (FloatArray
         points = crop.corners()
         Bitmap.createBitmap(source, crop.left, crop.top, crop.width, crop.height)
     }
-    onSheet(FloatArray(8) { points[it] / (if (it % 2 == 0) source.width else source.height) })
+    onSheet(FloatArray(8) { points[it] / (if (it % 2 == 0) source.width else source.height) }, sheet.centerFocus(w, h))
     return result
 }
 
@@ -107,8 +109,12 @@ internal fun Bitmap.luma(): IntArray {
 
 internal fun automaticScan(source: Bitmap, crop: Boolean = true, retainAnalysis: Boolean = false): Scan {
     val initial = DetailSample(source)
-    var corners: FloatArray? = null
-    val image = if (crop) corrected(source, initial) { corners = it } else source
+    var rectified = false
+    var stackCorners: FloatArray? = null
+    val image = if (crop) corrected(source, initial) { corners, centerFocus ->
+        rectified = true
+        if (!centerFocus) stackCorners = corners
+    } else source
     if (image == null) return Scan(source, Quality.CLIPPED, true)
     if (image !== source) source.recycle()
     // Reuse the detector's sample unless geometry changed.
@@ -117,7 +123,7 @@ internal fun automaticScan(source: Bitmap, crop: Boolean = true, retainAnalysis:
     val w = detail.width
     val h = detail.height
     val base = Sharpness.check(gray, w, h)
-    val focus = corners?.takeIf { image.height >= image.width && image.height >= 720 }?.let(::AdaptiveFocus)
+    val focus = stackCorners?.takeIf { image.height >= image.width && image.height >= 720 }?.let(::AdaptiveFocus)
     if (base != Quality.CLEAR && !(base == Quality.BLURRY && focus != null)) return Scan(image, base, true)
     if (localGlare(gray, w, h)) return Scan(image, Quality.BRIGHT, true)
     val text = TextSample(image)
@@ -125,7 +131,7 @@ internal fun automaticScan(source: Bitmap, crop: Boolean = true, retainAnalysis:
     return try {
         val zones = zoneQuality(text.gray(), focus)
         val scan = Scan(image, if (zones.blurry) Quality.BLURRY else base, true, zones.score)
-        scan.rectified = corners != null
+        scan.rectified = rectified
         scan.refocus = focus?.targets().orEmpty()
         if (retainAnalysis && scan.quality == Quality.CLEAR) {
             scan.analysis = text
