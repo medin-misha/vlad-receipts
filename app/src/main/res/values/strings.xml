@@ -289,4 +289,13 @@
     <string name="api_duplicate">Already received</string>
     <string name="api_rejected">Rejected</string>
     <string name="api_retry_client">Retry for %1$s</string>
+
+    <string name="api_results">Batch results</string>
+    <string name="api_file_number">File %1$d</string>
+    <string name="api_part_number">Part %1$d</string>
+    <string name="api_processing">Processing</string>
+    <string name="api_review">Needs review</string>
+    <string name="api_done">Done</string>
+    <string name="api_split">Split</string>
+    <string name="api_deleted">Deleted</string>
 </resources>

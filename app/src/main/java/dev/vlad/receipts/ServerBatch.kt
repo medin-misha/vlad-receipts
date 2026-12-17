@@ -81,7 +81,8 @@ internal data class BatchReport(
 )
 
 private fun IngestApi.item(obj: JsonObject): ReportItem {
-    val name = obj.string("fileName").ifBlank { obj.string("documentId") }
+    val name = listOf(obj.string("archive"), obj.string("fileName").ifBlank { obj.string("documentId") })
+        .filter(String::isNotBlank).joinToString(" / ")
     val parts = obj["parts"]?.takeIf { it.isJsonArray }?.asJsonArray?.toList().orEmpty()
     return ReportItem(safe(name), safe(obj.string("outcome")), safe(obj.string("reason").ifBlank { obj.string("code") }),
         safe(obj.string("state")), parts.map { item(it.asJsonObject) })
@@ -108,4 +109,28 @@ internal fun IngestApi.upload(batch: PendingBatch, dir: File): BatchReport {
     if (json.string("batchId").isBlank() || json.string("clientBatchId").let { it.isNotBlank() && it != batch.id })
         throw ApiFailure(R.string.api_response)
     return report(json, batch.client.id)
+}
+
+internal fun IngestApi.history(client: Long): List<BatchReport> {
+    val result = request("clients/$client/batches?limit=20")
+    val batches = if (result.isJsonArray) result.asJsonArray else result.asJsonObject.getAsJsonArray("batches")
+    return batches.take(20).map { report(it.asJsonObject, client) }
+}
+
+internal fun IngestApi.status(client: Long, id: String): BatchReport {
+    val uuid = UUID.fromString(id)
+    return report(request("batches/$uuid").asJsonObject, client).also { require(it.id.equals(id, true)) }
+}
+
+internal fun BatchReport.stateLabel(): Int {
+    val states = items.flatMap { listOf(it.state) + it.parts.map(ReportItem::state) } +
+        summary.filterValues { it > 0 }.keys + status
+    return when {
+        "error" in states || "failed" in states || "rejected" in states || items.any { it.outcome == "rejected" } -> R.string.api_failed
+        "review" in states -> R.string.api_review
+        finished || "done" == status -> R.string.api_done
+        "extracting" in states || "processing" in states -> R.string.api_processing
+        "pending" in states || "queued" in states -> R.string.api_queued
+        else -> R.string.api_sent
+    }
 }

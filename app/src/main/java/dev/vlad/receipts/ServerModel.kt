@@ -108,6 +108,22 @@ internal class ServerModel(private val app: Application, private val scope: Coro
         }
     }
 
+    suspend fun history(client: Long): List<BatchReport> = withContext(Dispatchers.IO) {
+        store.api(checkNotNull(store.account)).history(client)
+    }
+
+    suspend fun status(client: Long, id: String, local: PendingBatch?): BatchReport = withContext(Dispatchers.IO) {
+        val report = store.api(checkNotNull(store.account)).status(client, id)
+        if (local != null && local.result != report) {
+            val outbox = app.outbox()
+            val current = outbox.find(local.group, local.id)
+            if (current?.result?.id == id && current.result != report) {
+                outbox.replace(current, listOf(current.copy(result = report)))
+            }
+        }
+        report
+    }
+
     fun retry(batch: PendingBatch) {
         val client = selected ?: return
         val account = store.account ?: return

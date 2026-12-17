@@ -93,6 +93,39 @@ class UploadTest {
         assertEquals(serverId, api.upload(batch, dir).id)
     }
 
+    @Test fun historyAndProcessing() {
+        val batch = """{"batchId":"$serverId","clientId":12,"fileCount":2,"status":"complete",
+            "summary":{"done":1,"extracting":1}}"""
+        server.enqueue(MockResponse().setBody("""{"batches":[$batch]}"""))
+        val row = api.history(client.id).single()
+        assertEquals("/v1/clients/12/batches?limit=20", server.takeRequest().path)
+        assertEquals(R.string.api_processing, row.stateLabel())
+        server.enqueue(MockResponse().setBody("""{"batchId":"$serverId","finished":true,
+            "items":[{"fileName":"scan.pdf","outcome":"created","state":"split",
+            "parts":[{"documentId":1,"state":"done"},{"documentId":2,"state":"review"}]}]}"""))
+        val detail = api.status(client.id, row.id)
+        assertEquals("/v1/batches/$serverId", server.takeRequest().path)
+        assertEquals("review", detail.items.single().parts.last().state)
+        assertEquals(R.string.api_review, detail.stateLabel())
+        assertTrue(detail.finished)
+        assertEquals(R.string.api_done, detail.copy(items = emptyList()).stateLabel())
+        server.enqueue(MockResponse().setBody("""[$batch]"""))
+        assertEquals(row, api.history(client.id).single())
+    }
+
+    @Test fun rateLimitAndClientErrors() {
+        server.enqueue(MockResponse().setResponseCode(429).addHeader("Retry-After", "90"))
+        val now = System.currentTimeMillis()
+        val limit = assertThrows(ApiFailure::class.java) { api.history(client.id) }
+        assertTrue(limit.retryAt >= now + 90_000)
+        assertTrue(limit.temporary)
+        server.enqueue(MockResponse().setResponseCode(404)
+            .setBody("""{"error":"client_not_found","message":"Klient nenalezen"}"""))
+        val missing = assertThrows(ApiFailure::class.java) { api.history(client.id) }
+        assertEquals("client_not_found", missing.code)
+        assertFalse(missing.temporary)
+    }
+
     @Test fun pdfPages() {
         val bytes = byteArrayOf(-1, -40, 0, -1, -39)
         val pdf = ByteArrayOutputStream()
