@@ -11,6 +11,39 @@ object ReceiptCorners {
 
     internal class Fit(val corners: FloatArray, val threshold: Int)
 
+    /** A hand can join the paper to the frame. Estimate each affected side
+     * from the visible runs, before requiring an unobstructed outer margin. */
+    internal fun withoutProtrusions(
+        gray: IntArray, w: Int, box: ReceiptDetector.Paper, threshold: Int
+    ): ReceiptDetector.Paper? {
+        val short = min(box.width, box.height)
+        val tolerance = max(1.75, short * .008)
+        // Preserve ordinary curls and small bends, even on an otherwise straight side.
+        val minimum = max(8, short / 12)
+        fun inset(start: Int, along: Int, across: Int, length: Int, depth: Int): Int {
+            val samples = IntArray(length)
+            var near = 0
+            for (i in samples.indices) {
+                val origin = start + i * along
+                var d = 0
+                while (d < depth / 2 && gray[origin + d * across] <= threshold) d++
+                if (d < minimum && ++near >= length * .4) return 0
+                samples[i] = if (d < depth / 2) d else -1
+            }
+            val line = fit(samples, tolerance) ?: return 0
+            // Round outward at the farther tip, including a tip hidden by a finger.
+            val distance = line.intercept + min(0.0, length * line.slope)
+            return if (distance >= minimum) distance.toInt() else 0
+        }
+        val origin = box.top * w + box.left
+        val left = inset(origin, w, 1, box.height, box.width)
+        val right = inset(origin + box.width - 1, w, -1, box.height, box.width)
+        val top = inset(origin, 1, w, box.width, box.height)
+        val bottom = inset(origin + (box.height - 1) * w, 1, -w, box.width, box.height)
+        if (left + right + top + bottom == 0) return null
+        return ReceiptDetector.Paper(box.left + left, box.top + top, box.right - right, box.bottom - bottom)
+    }
+
     private class Edges(val left: IntArray, val right: IntArray, val top: IntArray, val bottom: IntArray,
                         val threshold: Int)
 

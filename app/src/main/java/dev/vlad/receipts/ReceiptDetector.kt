@@ -307,6 +307,18 @@ class ReceiptDetector {
             if (touchesEdge && !box.overlapsCenter(w, h) && !printed(gray, w, box, paper)) continue
             // Cropped or blurred paper must not unlock another shot of the same receipt.
             if (!probe) paperVisible = true
+            // Test for fingers before the density and clipping vetoes. A hand
+            // can make a narrow roll span the entire width of the preview.
+            if (!probe && short >= 32 && size < box.width * box.height * .9) {
+                val inner = ReceiptCorners.withoutProtrusions(gray, w, box, threshold)
+                if (inner != null && inner.width * inner.height >= minArea &&
+                    inner.centerDistance(w, h) < (best?.centerDistance(w, h) ?: Double.MAX_VALUE) &&
+                    ReceiptCorners.find(gray, w, h, inner) != null && printed(gray, w, inner, paper) &&
+                    !hasOutsideInk(gray, w, box, inner, checkStrokes = true, paperFloor = threshold)) {
+                    best = inner
+                    continue
+                }
+            }
             if (size < box.width * box.height * .58) {
                 // A narrow roll joined to a band of lit table can be too
                 // sparse for a sheet. Retry without declaring it clipped.
