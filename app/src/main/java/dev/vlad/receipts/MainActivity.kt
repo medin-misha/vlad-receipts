@@ -59,6 +59,7 @@ private fun ReceiptApp(model: ReceiptsModel) {
     }
     LifecycleResumeEffect(Unit) {
         model.refresh()
+        model.server.refresh()
         onPauseOrDispose { }
     }
     BackHandler(enabled = current != Screen.Home || model.busy != null) { model.back() }
@@ -70,10 +71,10 @@ private fun ReceiptApp(model: ReceiptsModel) {
     }
     Box(Modifier.fillMaxSize()) {
         val contentInsets = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
-        val fullscreen = current == Screen.Camera || current is Screen.Document || current is Screen.Photo
+        val fullscreen = model.server.page == null && (current == Screen.Camera || current is Screen.Document || current is Screen.Photo)
         Box(if (fullscreen) Modifier.fillMaxSize()
             else Modifier.fillMaxSize().windowInsetsPadding(contentInsets)) {
-            when (current) {
+            if (model.server.page != null) ServerScreen(model) else when (current) {
                 Screen.Home, Screen.SeriesList, Screen.Clients -> Home(model, choosePhoto)
                 is Screen.SeriesDetail -> SeriesDetailScreen(model, current.id)
                 Screen.Camera -> CameraScreen(model, choosePhoto)

@@ -43,6 +43,7 @@ enum class CameraSignal { SUCCESS, FAILURE, DUPLICATE, MANUAL_SAVE }
 class ReceiptsModel(application: Application) : AndroidViewModel(application) {
     private fun text(@StringRes id: Int) = getApplication<Application>().getString(id)
     private val resolver = application.contentResolver
+    internal val server = ServerModel(application, viewModelScope)
     private val store = ReceiptStore(resolver)
     private val seriesStore = SeriesStore(application, store)
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)

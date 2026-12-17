@@ -52,6 +52,7 @@ fun Home(model: ReceiptsModel, choosePhoto: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.my_receipts), Modifier.weight(1f), fontSize = 32.sp, fontWeight = FontWeight.Bold,
                 letterSpacing = (-1).sp)
+            TextButton(onClick = { model.server.open() }) { Text(stringResource(R.string.server)) }
             RoundAction(Symbol.Info, stringResource(R.string.scanner_info), { showInfo = true }, background = Leaf)
         }
         val showSeries = model.screen == Screen.SeriesList

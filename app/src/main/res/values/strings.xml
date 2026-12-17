@@ -239,4 +239,27 @@
     <string name="timing_mode">Focus steps %1$d · Focus %2$s · Light %3$s</string>
     <string name="timing_held">locked</string>
     <string name="timing_auto">auto</string>
+
+    <string name="server">Server</string>
+    <string name="server_clients">Server clients</string>
+    <string name="api_address">API address</string>
+    <string name="api_device">Device token</string>
+    <string name="api_id">CF-Access-Client-Id</string>
+    <string name="api_secret">CF-Access-Client-Secret</string>
+    <string name="api_setup">Create a device token in Settings → Mobile apps in your accounting app. Enter it with both Cloudflare service credentials.</string>
+    <string name="api_replace">Credentials are saved. Enter all three values to replace them. You will need to confirm any unsent batches again.</string>
+    <string name="api_prefix">The device token must start with ctl_dev_.</string>
+    <string name="api_search">Name, IČ or abbreviation</string>
+    <string name="api_empty">No matching clients. Pull down to refresh.</string>
+    <string name="api_cloudflare">Cloudflare blocked access. Check the client ID and secret in Server settings.</string>
+    <string name="api_token">The device token is invalid or revoked. Create a new token and update Server settings.</string>
+    <string name="api_missing">Client or batch not found. Refresh the list.</string>
+    <string name="api_size">File too large. Reduce its size and send it again.</string>
+    <string name="api_format">The server rejected the multipart format. Contact app support.</string>
+    <string name="api_limit">Rate limit reached. Please wait before retrying.</string>
+    <string name="api_error">The server could not complete the request.</string>
+    <string name="api_response">Unexpected server response.</string>
+    <string name="api_changed">Credentials changed. Confirm the client before retrying.</string>
+    <string name="api_storage">Could not access encrypted credentials. Enter them again.</string>
+    <string name="api_offline">Cannot reach the server. Saved data is still available.</string>
 </resources>
