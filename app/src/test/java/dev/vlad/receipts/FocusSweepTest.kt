@@ -15,12 +15,12 @@ class FocusSweepTest {
     private fun plan(box: Paper = long) = checkNotNull(FocusSweep.plan(gray, w, h, box))
 
     @Test fun splitThePaperEvenWhenNoStrokesSurviveAtTheEnds() {
-        for ((box, count) in listOf(medium to 3, long to 4, long.copy(bottom = 650) to 4)) {
+        for (box in listOf(medium, long, long.copy(bottom = 650))) {
             val sweep = plan(box)
-            assertEquals(count, sweep.targets.size)
+            assertEquals(2, sweep.targets.size)
             for ((i, target) in sweep.targets.sortedBy { it.y }.withIndex()) {
                 assertEquals((box.left + box.right) / 2f, target.x * w, .01f)
-                assertEquals(box.top + box.height * (i + .5f) / count, target.y * h, 1f)
+                assertEquals(box.top + box.height * (i + .5f) / 2, target.y * h, 1f)
             }
             assertEquals(box, sweep.paper(w, h))
             val retry = checkNotNull(FocusSweep.plan(gray, w, h, box, sweep.targets.first()))
@@ -66,7 +66,7 @@ class FocusSweepTest {
         val request = checkNotNull(shutter.focus)
         val sweep = checkNotNull(request.sweep)
         assertEquals(request.target, sweep.targets.first())
-        assertEquals(4, sweep.targets.size)
+        assertEquals(2, sweep.targets.size)
     }
 
     @Test fun everyExposureFollowsItsOwnLockIncludingTheFirstManualOne() = runBlocking {
@@ -84,16 +84,24 @@ class FocusSweepTest {
                 true
             }))
             assertEquals(sweep.targets, photos)
-            assertEquals((1..photos.size).toList(), steps)
+            assertEquals(listOf(1, 2), steps)
         }
     }
 
     @Test fun skipLostLocksAndStopOnCancellationOrUnsupportedMetering() = runBlocking {
         val sweep = plan()
-        var photos = 0
-        val results = listOf(null, FocusResult.FAILED, FocusResult.SUCCESS).iterator()
-        assertTrue(sweep.capture(true, { true }, {}, { results.next() }, { photos++; true }))
-        assertEquals(2, photos)
+        for (miss in listOf(null, FocusResult.FAILED)) {
+            var photos = 0
+            assertTrue(sweep.capture(true, { true }, {}, { miss }, { photos++; true }))
+            assertEquals(1, photos)
+            val attempts = mutableListOf<FocusTarget>()
+            assertTrue(sweep.capture(false, { true }, {}, {
+                attempts.add(it)
+                if (attempts.size == 1) miss else FocusResult.SUCCESS
+            }, { photos++; true }))
+            assertEquals(sweep.targets, attempts)
+            assertEquals(2, photos)
+        }
         assertFalse(sweep.capture(false, { true }, {}, { FocusResult.UNSUPPORTED }, { fail(); true }))
         var active = true
         assertFalse(sweep.capture(false, { active }, {}, {
@@ -102,9 +110,10 @@ class FocusSweepTest {
         }, { fail(); true }))
     }
 
-    @Test fun fourthsNeedThreeDistinctSafeGaps() {
-        val cuts = focusCuts(1200, 4) { it in 290..310 || it in 595..605 || it in 900..910 }
-        assertArrayEquals(intArrayOf(0, 300, 600, 903, 1200), cuts)
-        assertNull(focusCuts(1200, 4) { it in 290..310 || it in 900..910 })
+    @Test fun twoHalvesNeedOneSafeGapNearTheMiddle() {
+        val count = plan().targets.size
+        val cuts = focusCuts(1200, count) { it in 595..605 }
+        assertArrayEquals(intArrayOf(0, 600, 1200), cuts)
+        assertNull(focusCuts(1200, count) { it in 80..110 || it in 1090..1120 })
     }
 }

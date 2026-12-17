@@ -37,7 +37,8 @@ internal class ShotPipeline(
     assess: (ByteBuffer) -> ShotCandidate = { assessJpeg(it, sweep, reduce = true) }
 ) {
     private val plan = CompletableDeferred<ExposurePlan>()
-    private val frames = Channel<ByteBuffer>(capacity = 4)
+    // One JPEG per planned half, or the initial shot and up to two adaptive retries.
+    private val frames = Channel<ByteBuffer>(capacity = sweep?.targets?.size ?: 3)
     private val winner = Channel<Scan>(onUndeliveredElement = { it.release() })
     private val worker = scope.launch(photoWorker) {
         try {
@@ -98,7 +99,7 @@ internal class ShotPipeline(
     }
 
     fun offer(jpeg: ByteBuffer) {
-        // There are at most four frames. A late callback on a closed burst is harmless.
+        // A late callback on a closed burst is harmless.
         frames.trySend(jpeg)
     }
 

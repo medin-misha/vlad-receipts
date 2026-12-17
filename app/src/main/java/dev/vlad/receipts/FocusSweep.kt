@@ -32,13 +32,13 @@ internal class FocusSweep private constructor(
     private val end: FocusTarget,
     val horizontal: Boolean
 ) {
-    // A default metering rectangle can cover two neighboring sections or the table.
+    // Keep metering local to the selected print within each half.
     val meterSize: Float get() {
         val dx = abs(end.x - start.x)
         val dy = abs(end.y - start.y)
         val length = if (horizontal) dx else dy
         val width = if (horizontal) dy else dx
-        return minOf(.4f * length / targets.size, width / 2).coerceIn(.04f, .12f)
+        return minOf(.10f * length, width / 2).coerceIn(.04f, .12f)
     }
 
     fun rotated(degrees: Int) = FocusSweep(targets.map { it.rotated(degrees) },
@@ -85,22 +85,18 @@ internal class FocusSweep private constructor(
             if (!box.isLongRoll(w, h)) return null
             val horizontal = box.width > box.height
             val length = maxOf(box.width, box.height)
-            val count = if (length >= 3 * minOf(box.width, box.height)) 4 else 3
-            val points = MutableList(count) { index ->
-                // Keep AF away from the adjacent band, even when its ink is stronger.
-                val from = length * (index * 5 + 1) / (count * 5)
-                val to = length * (index * 5 + 4) / (count * 5)
+            // Search the inner 60% of each half, away from the rim and the shared seam.
+            val points = List(2) { index ->
+                val from = length * (index * 5 + 1) / 10
+                val to = length * (index * 5 + 4) / 10
                 val band = if (horizontal) box.copy(left = box.left + from, right = box.left + to)
                     else box.copy(top = box.top + from, bottom = box.top + to)
                 FocusTarget.locate(gray, w, h, band, preferCenter = false)
             }
-            // Start near the middle for a usable standalone shot, then cover both ends.
-            val middle = (count - 1) / 2
-            val point = points[middle]
-            val retry = avoid != null && abs(avoid.x - point.x) < .12f && abs(avoid.y - point.y) < .12f
-            val first = points.removeAt(if (retry) 0 else middle)
-            val last = points.removeAt(points.lastIndex)
-            return FocusSweep(listOf(first, last) + points,
+            // Start a retry on the opposite half even if the strongest stroke moved.
+            val reverse = avoid != null && if (horizontal) avoid.x * w < box.left + length / 2f
+                else avoid.y * h < box.top + length / 2f
+            return FocusSweep(if (reverse) points.reversed() else points,
                 FocusTarget(box.left.toFloat() / w, box.top.toFloat() / h),
                 FocusTarget(box.right.toFloat() / w, box.bottom.toFloat() / h), horizontal)
         }

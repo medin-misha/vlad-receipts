@@ -68,10 +68,11 @@ class ShotPipelineTest {
         best.release()
     }
 
-    @Test fun allFourPlannedFramesCompeteEvenWhenTheFirstOneIsClear() = runBlocking {
+    @Test fun bothPlannedFramesCompeteEvenWhenTheFirstOneIsClear() = runBlocking {
         val sweep = checkNotNull(FocusSweep.plan(IntArray(360 * 720), 360, 720,
             ReceiptDetector.Paper(80, 60, 280, 660)))
-        val shots = List(4) { scan(60.0 + it) }
+        assertEquals(2, sweep.targets.size)
+        val shots = List(sweep.targets.size) { scan(60.0 + it) }
         val donors = mutableListOf<Int>()
         val pipeline = ShotPipeline(this, sweep, fullDecode = {
             donors.add(it.get(0).toInt())
@@ -80,7 +81,7 @@ class ShotPipelineTest {
         for (i in shots.indices) pipeline.offer(frame(i))
         val selected = pipeline.finish()
         assertSame(shots.last(), selected)
-        assertEquals(listOf(0, 1, 2), donors)
+        assertEquals(listOf(0), donors)
         assertTrue(shots.dropLast(1).all { it.image.isRecycled })
         selected.release()
     }

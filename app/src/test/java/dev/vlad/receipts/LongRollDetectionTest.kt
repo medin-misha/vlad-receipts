@@ -16,7 +16,7 @@ class LongRollDetectionTest {
         if (x in 145..280 && x % 8 < 3 && y in 120..last && y % 26 < 10) 38 else 220
     }
 
-    @Test fun fullFramePrintCanStillMeterAllFourSectionsInBothOrientations() {
+    @Test fun fullFramePrintCanStillMeterBothHalvesInBothOrientations() {
         val frame = scene()
         val rotated = IntArray(frame.size) { frame[(height - 1 - it % height) * width + it / height] }
         for (vertical in listOf(true, false)) {
@@ -41,7 +41,9 @@ class LongRollDetectionTest {
             }
             assertNotNull(shutter.captured)
             val sweep = checkNotNull(shutter.focus?.sweep)
-            assertEquals(4, sweep.targets.size)
+            assertEquals(2, sweep.targets.size)
+            val positions = sweep.targets.map { if (vertical) it.y * h else it.x * w }
+            assertTrue(positions.min() < 480 && positions.max() > 480)
             assertEquals(roll, sweep.paper(width, height))
             assertTrue(sweep.targets.all {
                 it.x * w in hint.left.toFloat()..hint.right.toFloat() &&
@@ -69,12 +71,12 @@ class LongRollDetectionTest {
         assertNull(shutter.focus?.sweep)
         val seen = full.copy(focusArea = roll)
         shutter.update(gray, width, height, seen, 120)
-        assertEquals(4, shutter.focus?.sweep?.targets?.size)
+        assertEquals(2, shutter.focus?.sweep?.targets?.size)
         shutter.focus!!.result = FocusResult.FAILED
         shutter.update(gray, width, height, seen, 180)
         shutter.focus!!.result = FocusResult.FAILED
         shutter.update(gray, width, height, seen, 240)
         assertEquals(FocusPass.CONTINUOUS, shutter.focus?.pass)
-        assertEquals(4, shutter.focus?.sweep?.targets?.size)
+        assertEquals(2, shutter.focus?.sweep?.targets?.size)
     }
 }

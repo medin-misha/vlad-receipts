@@ -155,7 +155,7 @@ class ScanPipelineTest {
         for (bitmap in listOf(sharp, blurred, first, middle, last, moved, pair, result)) bitmap.recycle()
     }
 
-    @Test fun fourFocusAreasFollowTheReceiptThroughRotationAndRejectChangedPrint() {
+    @Test fun twoFocusAreasFollowTheReceiptThroughRotationAndRejectChangedPrint() {
         assertTrue(OpenCvRuntime.available)
         val page = roll(1600)
         val blurred = createBitmap(480, 1600)
@@ -169,7 +169,7 @@ class ScanPipelineTest {
         }
         val box = ReceiptDetector.Paper(100, 120, 580, 1720)
         val sweep = checkNotNull(FocusSweep.plan(IntArray(800 * 1920), 800, 1920, box))
-        assertEquals(4, sweep.targets.size)
+        assertEquals(2, sweep.targets.size)
         for (rotation in listOf(0, 90)) {
             val plan = sweep.rotated(rotation)
             fun plane(index: Int): Bitmap {
@@ -179,7 +179,7 @@ class ScanPipelineTest {
                     translate(100f, 120f)
                     drawBitmap(blurred, 0f, 0f, null)
                     val area = if (index < 0) android.graphics.Rect(0, 0, 480, 1600)
-                        else android.graphics.Rect(0, index * 400 + 4, 480, minOf(1600, (index + 1) * 400 + 4))
+                        else android.graphics.Rect(0, index * 800 + 4, 480, minOf(1600, (index + 1) * 800 + 4))
                     drawBitmap(page, area, area, null)
                     if (index == -2) drawText("9", 310f, 1440f, ink)
                 }
@@ -189,19 +189,14 @@ class ScanPipelineTest {
                 photo.recycle()
                 return rotated
             }
-            var result = plane(1)
-            for (index in listOf(3, 0, 2)) {
-                val next = plane(index)
-                if (index == 3) {
-                    val changed = plane(-2)
-                    assertNull(sharperBands(result, changed, plan))
-                    changed.recycle()
-                }
-                val improved = checkNotNull(sharperBands(result, next, plan))
-                result.recycle()
-                next.recycle()
-                result = improved
-            }
+            val first = plane(0)
+            val changed = plane(-2)
+            assertNull(sharperBands(first, changed, plan))
+            changed.recycle()
+            val next = plane(1)
+            val result = checkNotNull(sharperBands(first, next, plan))
+            first.recycle()
+            next.recycle()
             val sharp = plane(-1)
             assertTrue(result.sameAs(sharp))
             result.recycle()
