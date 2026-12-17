@@ -4,6 +4,26 @@ import dev.vlad.receipts.ReceiptDetector.Paper
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+internal fun Paper.isLongRoll(w: Int, h: Int) =
+    left > 0 && top > 0 && right < w && bottom < h && !centerFocus(w, h)
+
+/** Meter only on repeated ink with contrast along both axes. Ignore the
+ * outside of a coarse mask where a table edge could supply that contrast. */
+internal fun Paper.hasDistributedInk(gray: IntArray, w: Int): Boolean {
+    val dx = maxOf(2, width / 8)
+    val dy = maxOf(2, height / 8)
+    val horizontal = width > height
+    val strokesX = IntArray(3)
+    val strokesY = IntArray(3)
+    for (y in top + dy until bottom - dy) for (x in left + dx until right - dx) {
+        val band = if (horizontal) (x - left) * 3 / width else (y - top) * 3 / height
+        val i = y * w + x
+        if (gray[i - 2] - gray[i] >= 22) strokesX[band]++
+        if (gray[i - 2 * w] - gray[i] >= 22) strokesY[band]++
+    }
+    return strokesX.indices.count { minOf(strokesX[it], strokesY[it]) >= 16 } >= 2
+}
+
 /** Coordinates refer to the shared CameraX crop. The first target is metered
  * during stabilization. A failed first lock starts the next pass elsewhere. */
 internal class FocusSweep private constructor(
@@ -56,7 +76,7 @@ internal class FocusSweep private constructor(
 
     companion object {
         fun plan(gray: IntArray, w: Int, h: Int, box: Paper, avoid: FocusTarget? = null): FocusSweep? {
-            if (box.width >= w || box.height >= h || box.centerFocus(w, h)) return null
+            if (!box.isLongRoll(w, h)) return null
             val horizontal = box.width > box.height
             val length = maxOf(box.width, box.height)
             val count = if (length >= 3 * minOf(box.width, box.height)) 4 else 3

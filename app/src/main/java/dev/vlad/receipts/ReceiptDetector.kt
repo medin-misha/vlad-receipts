@@ -31,7 +31,12 @@ class ReceiptDetector(private val allowCurvedGrip: Boolean = false) {
     internal var clippedSheet: Paper? = null
         private set
 
-    data class Observation(val box: Paper?, val printed: Boolean, val visible: Boolean, val clipped: Boolean = false)
+    data class Observation(
+        val box: Paper?, val printed: Boolean, val visible: Boolean, val clipped: Boolean = false,
+        // A mask can guide AF when print is confirmed but the contour is ambiguous.
+        // Never use it to crop the document or to authorize capture.
+        val focusArea: Paper? = null
+    )
 
     fun observe(gray: IntArray, w: Int, h: Int): Observation {
         val sheet = find(gray, w, h)

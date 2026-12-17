@@ -31,11 +31,16 @@ internal class CameraDetector(
                 hint.bottom > box.bottom || ReceiptCorners.find(gray, w, h, box) != null) return seen
         }
         val refined = refine(gray, w, h, hint)
-        if (refined != null) {
-            if (seen.printed && box != null &&
-                frame.hasOutsideInk(gray, w, box, refined, checkStrokes = true)) return seen
+        if (refined != null && !(seen.printed && box != null &&
+                frame.hasOutsideInk(gray, w, box, refined, checkStrokes = true))) {
             return Observation(refined, printed = true, visible = true)
         }
+
+        // Grain, shadows or objects next to the roll can veto cropping. Keep
+        // full-frame checks, but don't lose the long receipt's metering areas.
+        if (seen.printed && bounded == null && box != null && hint.isLongRoll(w, h) &&
+            hint.hasDistributedInk(gray, w)) return seen.copy(focusArea = hint)
+        if (refined != null) return seen
 
         // Faint strokes can guide zoom before AF resolves the rows. A bright
         // rectangle alone must not trigger directed zoom or replace a known sheet.

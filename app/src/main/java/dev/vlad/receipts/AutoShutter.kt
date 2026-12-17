@@ -166,12 +166,14 @@ internal class AutoShutter(
         fun start(pass: FocusPass, pointToAvoid: FocusTarget?): State {
             exposure.reset()
             exposure.stable(gray, w, box, focused = false)
-            val sweep = FocusSweep.plan(gray, w, h, box, pointToAvoid)
+            val sweep = FocusSweep.plan(gray, w, h, seen.focusArea ?: box, pointToAvoid)
             val target = sweep?.targets?.first() ?: FocusTarget.locate(gray, w, h, box, pointToAvoid)
             focus = FocusRequest(target, now, pass, measure(), lens, sweep)
             return State.FOCUSING
         }
-        if (request == null || request.pass == FocusPass.SEARCH) return start(FocusPass.TEXT, avoid)
+        if (request == null || request.pass == FocusPass.SEARCH ||
+            request.pass == FocusPass.TEXT && request.sweep == null && seen.focusArea != null)
+            return start(FocusPass.TEXT, avoid)
         val age = now - request.started
         if (age > 4_500) {
             waitingFor = Wait.TIMEOUT
@@ -198,7 +200,7 @@ internal class AutoShutter(
                         measure()?.matches(request.frame) != true)) return State.FOCUSING
                 if (request.pass == FocusPass.TEXT) return start(FocusPass.RETRY, request.target)
                 exposure.reset()
-                focus = FocusRequest(request.target, now, FocusPass.CONTINUOUS)
+                focus = FocusRequest(request.target, now, FocusPass.CONTINUOUS, sweep = request.sweep)
                 return State.FOCUSING
             }
         }

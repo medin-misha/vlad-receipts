@@ -99,7 +99,7 @@ internal class ReceiptAnalyzer(private val lens: LensMonitor) : ImageAnalysis.An
             val viewport = PreviewViewport(w, h, rotation)
             // Avoid starting an AF sweep just before the crop changes.
             if (!current.automatic || current.zoom?.framing == true) {
-                val box = seen.box
+                val box = seen.focusArea ?: seen.box
                 val sweep = if (!current.automatic && seen.printed && !seen.clipped && box != null)
                     FocusSweep.plan(gray, w, h, box) else null
                 current.updateSweep(now, sweep, rotation)

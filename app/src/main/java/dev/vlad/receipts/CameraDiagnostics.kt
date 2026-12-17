@@ -41,7 +41,7 @@ internal class CameraTrace {
         now: Long, viewport: PreviewViewport, seen: ReceiptDetector.Observation, clipped: Paper?,
         state: State, shutter: AutoShutter, lens: LensReading, newFocus: Boolean
     ): CameraDiagnostics? {
-        val box = if (seen.clipped) clipped else seen.box
+        val box = if (seen.clipped) clipped else seen.focusArea ?: seen.box
         val detection = when {
             seen.clipped -> Detection.CLIPPED
             box == null -> Detection.NONE

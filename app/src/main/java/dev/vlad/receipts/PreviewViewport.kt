@@ -29,9 +29,16 @@ internal data class GuideOutline(val viewport: PreviewViewport, val points: List
 }
 
 internal fun PreviewViewport.outline(gray: IntArray, seen: ReceiptDetector.Observation): GuideOutline? {
-    val box = seen.box ?: return null
-    // A metering hint or text alone provides no paper boundary.
+    val box = seen.focusArea ?: seen.box ?: return null
+    // A mask alone or text alone provides no paper boundary.
     if (!seen.printed || seen.clipped || box.width == width && box.height == height) return null
+    if (seen.focusArea != null) {
+        // For a verified roll with an uncertain outline, show the metering area.
+        // Mixing individual tips with the resting guide would distort the frame.
+        fun tip(x: Int, y: Int) = ReceiptCorners.Vertex(x.toFloat(), y.toFloat(), 0f, 0f)
+        return GuideOutline(this, listOf(tip(box.left, box.top), tip(box.right, box.top),
+            tip(box.right, box.bottom), tip(box.left, box.bottom)))
+    }
     val points = ReceiptCorners.guideVertices(gray, width, height, box) ?: return null
     return GuideOutline(this, points)
 }
