@@ -9,7 +9,9 @@ import kotlin.math.floor
 import kotlin.math.sin
 
 /** Rotate about the source origin, then take [bounds] in the rotated plane. */
-internal data class ReceiptCrop(val bounds: Paper, val angle: Double = 0.0)
+internal data class ReceiptCrop(
+    val bounds: Paper, val angle: Double = 0.0, val sourceBounds: Paper = bounds
+)
 
 /** A curved edge need not fit a line, but it should be visible over most of its length. */
 private fun continuous(samples: IntArray, depth: Int, reverse: Boolean): Boolean {
@@ -119,5 +121,5 @@ internal fun receiptCrop(
     for (x in listOf(tilted.left, tilted.right)) for (y in listOf(tilted.top, tilted.bottom)) {
         if (c * x + s * y !in 0.0..width.toDouble() || c * y - s * x !in 0.0..height.toDouble()) return plain
     }
-    return ReceiptCrop(tilted, angle)
+    return ReceiptCrop(tilted, angle, box)
 }

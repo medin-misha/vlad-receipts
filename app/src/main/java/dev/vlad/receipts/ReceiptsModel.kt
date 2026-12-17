@@ -132,7 +132,10 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private var lastReadAngle: Int? = null
+
     private fun resetFeedback() {
+        lastReadAngle = null
         lastSaveMs = null
         retry.reset()
         signalJob?.cancel()
@@ -384,7 +387,12 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
                     val result = try {
                         saveAutomatic(
                             archive, lastReceipt,
-                            read = { withContext(Dispatchers.Default) { readAutomatic(scan, recognizer.value, debug) } },
+                            read = {
+                                val angle = lastReadAngle
+                                withContext(Dispatchers.Default) {
+                                    readAutomatic(scan, recognizer.value, debug, angle)
+                                }
+                            },
                             write = { approval ->
                                 val photo = scan.automaticPhoto(approval, debug)
                                 try {
@@ -423,7 +431,10 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
                             indicate(CameraSignal.DUPLICATE)
                             return@launch
                         }
-                        is AutomaticSave.Saved -> lastReceipt = result.signature
+                        is AutomaticSave.Saved -> {
+                            lastReceipt = result.signature
+                            lastReadAngle = scan.readAngle
+                        }
                     }
                     sessionCount++
                     previousPreview = preview

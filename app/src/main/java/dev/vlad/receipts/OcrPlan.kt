@@ -6,6 +6,10 @@ internal const val QUICK_TEXT_SIZE = 1200
 internal enum class OcrInk { COLOR, ENHANCED, BINARY }
 internal data class OcrPass(val small: Boolean, val ink: OcrInk)
 internal data class OcrPlan(val angles: List<Int>, val faint: Boolean) {
+    // Projection estimates the line axis, but cannot distinguish left from right.
+    fun prefer(previous: Int?): OcrPlan =
+        if (previous == 270 && angles.first() == 90) copy(angles = listOf(270, 90, 0)) else this
+
     fun passes(canReduce: Boolean, filters: Boolean): List<OcrPass> = buildList {
         // Try the most likely orientation at low cost. All fallbacks use the
         // original sample, including plain color for pale or unevenly lit paper.
@@ -17,6 +21,10 @@ internal data class OcrPlan(val angles: List<Int>, val faint: Boolean) {
         if (filters) add(OcrPass(false, OcrInk.BINARY))
     }
 }
+
+// Preserve the pixel budget along the narrow axis of a long roll.
+internal fun quickOcrFits(width: Int, height: Int): Boolean =
+    maxOf(width, height) > QUICK_TEXT_SIZE && minOf(width, height) * 3 >= maxOf(width, height)
 
 /** Text rows concentrate horizontal transitions in bands with quiet gaps.
  * Measure both axes on a thumbnail, ignoring the outer paper boundary. */

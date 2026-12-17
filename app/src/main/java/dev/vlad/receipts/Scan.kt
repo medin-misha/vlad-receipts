@@ -15,7 +15,12 @@ data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean
     internal var blurSource: String? = null
     internal var analysis: TextSample? = null
     internal var detail: DetailSample? = null
-    internal fun takeDetail(): DetailSample? = detail.also { detail = null }
+    // The writer and OCR can start in either order. Both use the same validated
+    // outline, including the veto for ink outside the contour.
+    internal val crop: ReceiptCrop? by lazy {
+        image.findCrop(outline?.paper, detail).also { detail = null }
+    }
+    internal var readAngle: Int? = null
     internal var outline: CaptureOutline? = null
     internal var recognizedArea: ReceiptDetector.Paper? = null
 
@@ -30,7 +35,7 @@ data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean
     /** Only call before the selected shot is displayed, with no outstanding OCR reader. */
     internal fun forReview(): Scan {
         if (quality != Quality.CLEAR) return this
-        val photo = image.cropReceipt(outline?.paper, takeDetail())
+        val photo = crop?.let { image.renderCrop(it) } ?: image
         if (photo === image) return this
         release()
         return copy(image = photo)
@@ -95,7 +100,7 @@ data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean
  * the OCR and duplicate check before deciding what can safely be discarded. */
 internal suspend fun Scan.automaticPhoto(approval: suspend () -> Unit, debug: CameraDebugLog?): Bitmap {
     val frame = outline
-    val output = image.cropReceipt(frame?.paper, takeDetail())
+    val output = crop?.let { image.renderCrop(it) } ?: image
     if (output !== image) {
         debug?.record("Crop contour ${image.width}x${image.height} -> ${output.width}x${output.height}")
         return output
@@ -115,17 +120,17 @@ internal suspend fun Scan.automaticPhoto(approval: suspend () -> Unit, debug: Ca
     return image
 }
 
-/** The caller owns a new bitmap only when the crop succeeds. */
-internal fun Bitmap.cropReceipt(
-    verified: ReceiptDetector.Paper? = null, cached: DetailSample? = null
-): Bitmap {
-    val crop = try {
+internal fun Bitmap.cropReceipt(): Bitmap = findCrop(null, null)?.let { renderCrop(it) } ?: this
+
+private fun Bitmap.findCrop(
+    verified: ReceiptDetector.Paper?, cached: DetailSample?
+): ReceiptCrop? {
+    return try {
         val sample = cached ?: DetailSample(this)
         receiptCrop(sample.gray, sample.width, sample.height, width, height, verified)
     } catch (_: OutOfMemoryError) {
         null
     }
-    return crop?.let { renderCrop(it) } ?: this
 }
 
 private fun Bitmap.renderCrop(crop: ReceiptCrop): Bitmap {

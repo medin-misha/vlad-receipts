@@ -43,6 +43,18 @@ class OcrPlanTest {
         assertEquals(listOf(OcrPass(false, OcrInk.COLOR)), plan.passes(canReduce = false, filters = false))
     }
 
+    @Test fun sessionHintOnlyBreaksSidewaysTiesAndThinRollsKeepResolution() {
+        val rotated = ocrPlan(page(240, 160, true), 240, 160)
+        assertEquals(listOf(270, 90, 0), rotated.prefer(270).angles)
+        assertSame(rotated, rotated.prefer(0))
+        val upright = ocrPlan(page(240, 160, false), 240, 160)
+        assertSame(upright, upright.prefer(270))
+        assertTrue(quickOcrFits(860, 1700))
+        assertFalse(quickOcrFits(320, 1700))
+        assertFalse(quickOcrFits(1700, 320))
+        assertFalse(quickOcrFits(600, 1100))
+    }
+
     @Test fun wordBoxesUseBothScaleFactorsIncludingRounding() {
         val amount = CriticalRegion("13.50", 350, 720, 550, 744)
         assertSame(amount, amount.scaled(1.0, 1.0))

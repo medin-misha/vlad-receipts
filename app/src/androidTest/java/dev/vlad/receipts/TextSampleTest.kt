@@ -82,6 +82,31 @@ class TextSampleTest {
         }
     }
 
+    @Test fun boundedReadPreservesOriginalAndSharesTheVerifiedCrop() {
+        val page = receipt()
+        val frame = createBitmap(2100, 2200)
+        Canvas(frame).apply {
+            drawColor(Color.DKGRAY)
+            drawBitmap(page, 570f, 140f, null)
+        }
+        page.recycle()
+        val scan = Scan(frame, Quality.CLEAR, true)
+        val client = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        val log = CameraDebugLog(1) { 0 }
+        try {
+            val box = requireNotNull(scan.crop)
+            assertNotNull(readAutomatic(scan, client, log))
+            assertTrue(log.export(), log.export().contains("region=true"))
+            assertNull(scan.recognizedArea)
+            assertEquals(0, scan.readAngle)
+            assertSame(box, scan.crop)
+            assertFalse(frame.isRecycled)
+        } finally {
+            scan.release()
+            client.close()
+        }
+    }
+
     @Test fun abandonedFrameReleasesBothBuffersWithoutOcr() {
         assertTrue(OpenCvRuntime.available)
         val scan = automaticScan(receipt(), checkFrame = false, retainAnalysis = true)

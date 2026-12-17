@@ -30,6 +30,13 @@ private fun Bitmap.sample(side: Int): Bitmap {
 internal class TextSample private constructor(source: Bitmap, val color: Bitmap) : Closeable {
     constructor(source: Bitmap) : this(source, source.sample(TEXT_SIZE))
 
+    constructor(source: Bitmap, box: Paper) : this(source, Bitmap.createBitmap(
+        source, box.left, box.top, box.width, box.height, Matrix().apply {
+            val scale = minOf(1f, TEXT_SIZE.toFloat() / maxOf(box.width, box.height))
+            setScale(scale, scale)
+        }, true
+    ))
+
     private val ownsColor = color !== source
     private var luminance: Mat? = null
 
@@ -134,8 +141,27 @@ internal fun automaticScan(
 
 internal class BlurredText : Exception()
 
-internal fun readAutomatic(scan: Scan, client: TextRecognizer, debug: CameraDebugLog? = null): ReceiptText.Signature? =
-    readAutomatic(scan.takeAnalysis() ?: TextSample(scan.image), client, debug) { lines, w, h, angle ->
+internal fun readAutomatic(
+    scan: Scan, client: TextRecognizer, debug: CameraDebugLog? = null, previousAngle: Int? = null
+): ReceiptText.Signature? = (scan.takeAnalysis() ?: TextSample(scan.image)).use { full ->
+    val image = scan.image
+    val box = scan.crop?.sourceBounds
+    // Try one bounded pass only when it removes substantial background. A weak
+    // contour or a failed read always retains the full-frame recognition path.
+    if (box != null && minOf(box.width, box.height) >= 48 &&
+        box.width.toLong() * box.height * 4 < image.width.toLong() * image.height * 3 &&
+        minOf(box.width, box.height) * TEXT_SIZE >= 32 * maxOf(box.width, box.height)) {
+        val region = try { TextSample(image, box) } catch (_: OutOfMemoryError) { null }
+        region?.use {
+            val result = recognizeText(it, client, debug, previousAngle, regionOnly = true) { _, _, _, angle ->
+                // Partial OCR must never authorize an otherwise unverified archive crop.
+                scan.readAngle = angle
+            }
+            if (result != null) return result
+        }
+    }
+    recognizeText(full, client, debug, previousAngle) { lines, w, h, angle ->
+        scan.readAngle = angle
         // Only geometry survives recognition. The writer reads it after approval.
         val boxes = lines.mapNotNull { it.boundingBox }
         if (boxes.size == lines.size) {
@@ -144,9 +170,10 @@ internal fun readAutomatic(scan: Scan, client: TextRecognizer, debug: CameraDebu
             scan.recognizedArea = area.unrotate(w, h, angle, scan.image.width, scan.image.height)
         }
     }
+}
 
 internal fun readAutomatic(image: Bitmap, client: TextRecognizer): ReceiptText.Signature? =
-    readAutomatic(TextSample(image), client)
+    TextSample(image).use { recognizeText(it, client) }
 
 private fun Bitmap.plan(): OcrPlan {
     val probe = sample(480)
@@ -157,60 +184,59 @@ private fun Bitmap.plan(): OcrPlan {
     }
 }
 
-private fun readAutomatic(
+private fun recognizeText(
     sample: TextSample, client: TextRecognizer, debug: CameraDebugLog? = null,
+    previousAngle: Int? = null, regionOnly: Boolean = false,
     onRead: ((List<Text.Line>, Int, Int, Int) -> Unit)? = null
-): ReceiptText.Signature? =
-    sample.use {
-        val tracing = BuildConfig.DEBUG || debug != null
-        fun report(message: String) {
-            if (BuildConfig.DEBUG) Log.d("ReceiptTiming", message)
-            debug?.record(message)
-        }
-        val started = if (tracing) SystemClock.elapsedRealtime() else 0L
-        val plan = sample.color.plan()
-        if (tracing) report(
-            "OCR plan=${SystemClock.elapsedRealtime() - started} ms angle=${plan.angles.first()} faint=${plan.faint}")
-        val native = OpenCvRuntime.available
-        for (angle in plan.angles) {
-            val upright = if (angle == 0) sample else sample.rotated(angle)
-            try {
-                val color = upright.color
-                val longSide = maxOf(color.width, color.height)
-                // ML Kit requires at least 32 pixels along both axes.
-                val reduce = angle == plan.angles.first() && longSide > QUICK_TEXT_SIZE &&
-                    minOf(color.width, color.height) * QUICK_TEXT_SIZE >= 32 * longSide
-                for (pass in plan.passes(reduce, native)) {
-                    val working = if (pass.small) upright.reduced() else upright
-                    try {
-                        val attempt = if (tracing) SystemClock.elapsedRealtime() else 0L
-                        val lines = try {
-                            working.recognize(client, pass.ink)
-                        } catch (error: CvException) {
-                            // A failed contrast filter must not prevent a plain-color attempt.
-                            if (pass.ink == OcrInk.COLOR) throw error
-                            continue
-                        }
-                        if (tracing) report(
-                            "OCR angle=$angle filter=${pass.ink} small=${pass.small} elapsed=${SystemClock.elapsedRealtime() - attempt} ms")
-                        val signature = ReceiptText.signature(lines.map { it.text }) ?: continue
-                        // A filtered or reduced image may hide blur. Check the original
-                        // luminance at the same rotation, mapping boxes back to its scale.
-                        val input = working.color
-                        if (native && criticalLinesBlurry(upright.gray(), lines, input.width, input.height))
-                            throw BlurredText()
-                        onRead?.invoke(lines, input.width, input.height, angle)
-                        return signature
-                    } finally {
-                        if (working !== upright) working.close()
-                    }
-                }
-            } finally {
-                if (upright !== sample) upright.close()
-            }
-        }
-        null
+): ReceiptText.Signature? {
+    val tracing = BuildConfig.DEBUG || debug != null
+    fun report(message: String) {
+        if (BuildConfig.DEBUG) Log.d("ReceiptTiming", message)
+        debug?.record(message)
     }
+    val started = if (tracing) SystemClock.elapsedRealtime() else 0L
+    val plan = sample.color.plan().prefer(previousAngle)
+    if (tracing) report(
+        "OCR region=$regionOnly size=${sample.color.width}x${sample.color.height} " +
+            "plan=${SystemClock.elapsedRealtime() - started} ms angle=${plan.angles.first()} faint=${plan.faint}")
+    val native = OpenCvRuntime.available
+    for (angle in if (regionOnly) plan.angles.take(1) else plan.angles) {
+        val upright = if (angle == 0) sample else sample.rotated(angle)
+        try {
+            val color = upright.color
+            val reduce = angle == plan.angles.first() && quickOcrFits(color.width, color.height)
+            val passes = plan.passes(reduce, native)
+            for (pass in if (regionOnly) passes.take(1) else passes) {
+                val working = if (pass.small) upright.reduced() else upright
+                try {
+                    val attempt = if (tracing) SystemClock.elapsedRealtime() else 0L
+                    val lines = try {
+                        working.recognize(client, pass.ink)
+                    } catch (error: CvException) {
+                        // A failed contrast filter must not prevent a plain-color attempt.
+                        if (pass.ink == OcrInk.COLOR) throw error
+                        continue
+                    }
+                    if (tracing) report(
+                        "OCR angle=$angle filter=${pass.ink} small=${pass.small} elapsed=${SystemClock.elapsedRealtime() - attempt} ms")
+                    val signature = ReceiptText.signature(lines.map { it.text }) ?: continue
+                    // A filtered or reduced image may hide blur. Check the original
+                    // luminance at the same rotation, mapping boxes back to its scale.
+                    val input = working.color
+                    if (native && criticalLinesBlurry(upright.gray(), lines, input.width, input.height))
+                        throw BlurredText()
+                    onRead?.invoke(lines, input.width, input.height, angle)
+                    return signature
+                } finally {
+                    if (working !== upright) working.close()
+                }
+            }
+        } finally {
+            if (upright !== sample) upright.close()
+        }
+    }
+    return null
+}
 
 private fun TextSample.recognize(client: TextRecognizer, ink: OcrInk): List<Text.Line> {
     fun read(input: Bitmap) = Tasks.await(client.process(InputImage.fromBitmap(input, 0)))
