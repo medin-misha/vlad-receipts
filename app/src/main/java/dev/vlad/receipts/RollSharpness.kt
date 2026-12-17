@@ -10,12 +10,17 @@ private data class PrintDetail(val curvature: Double, val strength: Double, val 
         curvature < .60 * curve && strength < .70 * power && (!crisp || curvature < .60)
 }
 
+internal enum class RollDetail { INCONCLUSIVE, SOFT_END, SHARP }
+
+internal fun blurryRollEnd(gray: IntArray, w: Int, h: Int, box: Paper) =
+    rollDetail(gray, w, h, box) == RollDetail.SOFT_END
+
 /** Compare the two ends independently with typical print on this same roll.
  * Gray is the existing detail sample. Stay inside the paper, away from its outline. */
-internal fun blurryRollEnd(gray: IntArray, w: Int, h: Int, box: Paper): Boolean {
+internal fun rollDetail(gray: IntArray, w: Int, h: Int, box: Paper): RollDetail {
     val length = maxOf(box.width, box.height)
     val width = minOf(box.width, box.height)
-    if (!box.isLongRoll(w, h) || width < 48 || length < 400) return false
+    if (!box.isLongRoll(w, h) || width < 48 || length < 400) return RollDetail.INCONCLUSIVE
     val along = if (box.height > box.width) w else 1
     val across = if (along == w) 1 else w
     val origin = box.top * w + box.left
@@ -58,14 +63,21 @@ internal fun blurryRollEnd(gray: IntArray, w: Int, h: Int, box: Paper): Boolean 
     }
 
     val middle = (7..13).mapNotNull(::detail)
-    if (middle.size < 3) return false
+    if (middle.size < 3) return RollDetail.INCONCLUSIVE
     val median = (middle.size - 1) / 2
     val curvature = middle.map { it.curvature }.sorted()[median]
     val strength = middle.map { it.strength }.sorted()[median]
     // Low contrast alone is common on thermal paper. Require spread-out edges too.
-    fun soft(bands: IntRange) = bands.count {
-        val sample = detail(it) ?: return@count false
-        sample.softComparedTo(curvature, strength)
-    } >= 2
-    return soft(0..6) || soft(14..20)
+    val top = (0..6).map(::detail)
+    val bottom = (14..20).map(::detail)
+    fun soft(bands: List<PrintDetail?>) = bands.count { it?.softComparedTo(curvature, strength) == true } >= 2
+    if (soft(top) || soft(bottom)) return RollDetail.SOFT_END
+
+    // Skipping the second exposure requires positive evidence in all thirds,
+    // including the outermost printed rows. Blank space is inconclusive.
+    fun sharp(samples: List<PrintDetail>) = samples.size >= 4 &&
+        samples.all { it.crisp && it.curvature >= .60 && !it.softComparedTo(curvature, strength) }
+    return if (top.take(2).any { it != null } && bottom.takeLast(2).any { it != null } &&
+        sharp(top.filterNotNull()) && sharp(middle) && sharp(bottom.filterNotNull())) RollDetail.SHARP
+    else RollDetail.INCONCLUSIVE
 }

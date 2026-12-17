@@ -11,6 +11,7 @@ import kotlin.math.roundToInt
 
 data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean, val score: Double = 0.0) {
     // Only the live burst retains an OCR sample. Copies for the editor never inherit it.
+    internal var sharpRoll = false
     internal var refocus: FocusTarget? = null
     internal var blurSource: String? = null
     internal var analysis: TextSample? = null

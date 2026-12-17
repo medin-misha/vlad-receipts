@@ -5,7 +5,11 @@ import java.nio.ByteBuffer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
@@ -32,7 +36,8 @@ internal class ShotPipeline(
     sweep: FocusSweep? = null,
     fullDecode: (ByteBuffer) -> Scan = { decodeJpeg(it, sweep) }
 ) {
-    private val plan = CompletableDeferred<FocusTarget?>()
+    private data class Assessment(val target: FocusTarget? = null, val sharpRoll: Boolean = false)
+    private val plan = CompletableDeferred<Assessment>()
     private val frames = Channel<ByteBuffer>(capacity = 2)
     private val winner = Channel<Scan>(onUndeliveredElement = { it.release() })
     private val worker = scope.launch(photoWorker) {
@@ -54,17 +59,17 @@ internal class ShotPipeline(
                 val decoded = try {
                     fullDecode(bytes)
                 } catch (error: OutOfMemoryError) {
-                    plan.complete(null)
+                    plan.complete(Assessment())
                     throw IllegalStateException("Insufficient memory for photo", error)
                 } catch (error: Exception) {
-                    plan.complete(null)
+                    plan.complete(Assessment())
                     throw error
                 }
                 // A weak score alone says nothing about paper length. A rejected
                 // single shot goes through the normal failure and retry cycle.
                 if (!plan.isCompleted) {
                     if (decoded.refocus != null) mergePair = true
-                    plan.complete(decoded.refocus)
+                    plan.complete(Assessment(decoded.refocus, decoded.sharpRoll))
                 }
                 decoded
             }
@@ -92,7 +97,26 @@ internal class ShotPipeline(
 
     suspend fun assessFirst(jpeg: ByteBuffer): FocusTarget? {
         offer(jpeg)
-        return plan.await()
+        return plan.await().target
+    }
+
+    /** Overlap autofocus with decoding. A positive first frame can end a slow AF
+     * request early. A slow decoder never stalls an already focused camera. */
+    suspend fun focusNext(focus: suspend () -> FocusResult?): FocusResult? = coroutineScope {
+        if (plan.isCompleted) return@coroutineScope if (plan.await().sharpRoll) null else focus()
+        val focusing = async { focus() }
+        select {
+            plan.onAwait { result ->
+                if (result.sharpRoll) {
+                    focusing.cancel()
+                    null
+                } else focusing.await()
+            }
+            focusing.onAwait { lock ->
+                if (lock == FocusResult.SUCCESS && withTimeoutOrNull(80) { plan.await() }?.sharpRoll == true)
+                    null else lock
+            }
+        }
     }
 
     fun offer(jpeg: ByteBuffer) {

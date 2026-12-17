@@ -85,14 +85,17 @@ internal suspend fun takeFocusSweep(
     sweep: FocusSweep, automatic: Boolean, active: () -> Boolean,
     pipeline: ShotPipeline, timing: CaptureClock?, progress: (Int) -> Unit
 ) {
+    var offered = false
     suspend fun capture(): Boolean {
         val frame = expose(camera, view.context.mainExecutor, active, timing) ?: return false
         pipeline.offer(frame)
+        offered = true
         return true
     }
 
     val received = sweep.capture(automatic, active, progress, focus = { target ->
-        focusArea(camera, view, target, sweep.meterSize, timing)
+        suspend fun lock() = focusArea(camera, view, target, sweep.meterSize, timing)
+        if (offered) pipeline.focusNext(::lock) else lock()
     }, expose = ::capture)
     if (active() && !received) {
         camera.cameraControl?.cancelFocusAndMetering()

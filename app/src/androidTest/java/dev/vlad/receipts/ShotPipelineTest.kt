@@ -50,6 +50,34 @@ class ShotPipelineTest {
     private fun plannedPair() = checkNotNull(FocusSweep.plan(IntArray(360 * 720), 360, 720,
         ReceiptDetector.Paper(100, 60, 260, 660)))
 
+    @Test fun confirmedFirstRollStopsPendingAutofocusButUncertainRollStillShoots() = runBlocking {
+        for (sharp in listOf(true, false)) {
+            val first = scan(70.0).apply { sharpRoll = sharp }
+            val pipeline = ShotPipeline(this, plannedPair(), fullDecode = { first })
+            val decision = withTimeout(5000) {
+                pipeline.focusNext {
+                    pipeline.offer(frame(0))
+                    if (sharp) kotlinx.coroutines.awaitCancellation()
+                    FocusResult.SUCCESS
+                }
+            }
+            if (sharp) assertNull(decision) else assertEquals(FocusResult.SUCCESS, decision)
+            assertSame(first, pipeline.finish())
+            first.release()
+        }
+    }
+
+    @Test fun delayedFirstResultDoesNotBlockTheFocusedSecondCamera() = runBlocking {
+        val pipeline = ShotPipeline(this, plannedPair())
+        try {
+            assertEquals(FocusResult.SUCCESS, withTimeout(2000) {
+                pipeline.focusNext { FocusResult.SUCCESS }
+            })
+        } finally {
+            pipeline.cancel()
+        }
+    }
+
     @Test fun bothHalvesDecodeOnceAndTheFirstStartsBeforeTheSecondShot() = runBlocking {
         val sweep = plannedPair()
         assertEquals(2, sweep.targets.size)

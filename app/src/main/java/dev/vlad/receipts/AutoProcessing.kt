@@ -84,6 +84,14 @@ internal fun Bitmap.luma(): IntArray {
     return pixels.toLumaInPlace()
 }
 
+// Require agreement of the physical paper edges between preview and JPEG.
+private fun Paper.agreesWith(planned: Paper): Boolean {
+    val dx = width / 10
+    val dy = height / 10
+    return planned.left in left - dx..left + dx && planned.right in right - dx..right + dx &&
+        planned.top in top - dy..top + dy && planned.bottom in bottom - dy..bottom + dy
+}
+
 internal fun automaticScan(
     image: Bitmap, checkFrame: Boolean = true, retainAnalysis: Boolean = false, sweep: FocusSweep? = null,
     aligned: CaptureOutline? = null
@@ -107,8 +115,8 @@ internal fun automaticScan(
         AdaptiveFocus() else null
     if (base != Quality.CLEAR && !(base == Quality.BLURRY && roll != null)) return Scan(image, base, true)
     if (localGlare(gray, w, h, area ?: Paper(0, 0, w, h))) return Scan(image, Quality.BRIGHT, true)
-    val quality = if (base == Quality.CLEAR && roll != null && blurryRollEnd(gray, w, h, roll))
-        Quality.BLURRY else base
+    val ends = if (base == Quality.CLEAR && roll != null) rollDetail(gray, w, h, roll) else null
+    val quality = if (ends == RollDetail.SOFT_END) Quality.BLURRY else base
     val text = TextSample(image)
     var retained = false
     return try {
@@ -120,7 +128,9 @@ internal fun automaticScan(
             zones.blurry -> "text zones"
             else -> null
         }
-        scan.refocus = focus?.target()
+        scan.sharpRoll = ends == RollDetail.SHARP && scan.quality == Quality.CLEAR &&
+            zones.score >= 40 && area != null && area.isLongRoll(w, h) && roll != null && area.agreesWith(roll)
+        scan.refocus = if (scan.sharpRoll) null else focus?.target()
         if (retainAnalysis && scan.quality == Quality.CLEAR) {
             scan.detail = detail
             scan.analysis = text

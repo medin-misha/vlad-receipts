@@ -220,6 +220,26 @@ class ScanPipelineTest {
         blurred.recycle()
     }
 
+    @Test fun sharpPrintedRollMatchesPreviewBeforeSkippingSecondExposure() {
+        val page = roll(1760)
+        val frame = createBitmap(800, 2000)
+        Canvas(frame).apply {
+            drawColor(Color.DKGRAY)
+            drawBitmap(page, 100f, 120f, null)
+        }
+        page.recycle()
+        val box = ReceiptDetector.Paper(100, 120, 580, 1880)
+        val sweep = checkNotNull(FocusSweep.plan(frame.luma(), 800, 2000, box))
+        val scan = automaticScan(frame, sweep = sweep)
+        try {
+            assertEquals(Quality.CLEAR, scan.quality)
+            assertTrue("score=${scan.score} outline=${scan.outline}", scan.sharpRoll)
+            assertFalse(automaticScan(frame, checkFrame = false, sweep = sweep).sharpRoll)
+        } finally {
+            scan.release()
+        }
+    }
+
     @Test fun compositeMustPassTheEndCheckEvenWithoutRedetectingPaper() {
         assertTrue(OpenCvRuntime.available)
         val frame = createBitmap(480, 1080)
