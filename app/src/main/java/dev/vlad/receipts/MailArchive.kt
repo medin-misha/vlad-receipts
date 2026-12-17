@@ -14,9 +14,12 @@ import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-internal class MailFields(val client: Client, type: String) {
+internal class MailFields(client: Client, type: String, recipient: String = client.email) {
+    // The draft, including every ZIP part, uses a snapshot independent of the address book.
+    val client = client.copy(email = recipient.trim())
     val receiptType = type.trim()
     init {
+        require(this.client.email.isNotEmpty())
         require(receiptType.isNotEmpty())
     }
 }

@@ -50,6 +50,8 @@
     <string name="from_preset">Use saved preset</string>
     <string name="receipt_type">Receipt type</string>
     <string name="mail_invalid">Enter one valid email address.</string>
+    <string name="mail_recipient">Recipient email</string>
+    <string name="mail_reset_recipient">Restore client email</string>
     <string name="mail_hint">The ZIP includes the original files and metadata.json. Review the message and tap Send in Gmail.</string>
     <string name="mail_prepare">Preparing ZIP…</string>
     <string name="mail_open">Open Gmail</string>

@@ -21,6 +21,18 @@ class MailArchiveTest {
         assertThrows(IllegalArgumentException::class.java) { MailFields(fields.client, " ") }
     }
 
+    @Test fun manualAddressAppliesOnlyToCurrentExport() = runBlocking {
+        val directory = ClientDirectory().save(fields.client).select(fields.client.id)
+        val client = requireNotNull(directory.selected)
+        val draft = MailFields(client, "Fuel", " other@example.com ")
+        val json = metadata(batch.export(folder.root, draft).single())
+        assertEquals("other@example.com", json["client"].asJsonObject["email"].asString)
+        assertEquals(client.name, json["client"].asJsonObject["name"].asString)
+        assertEquals("test@example.com", MailFields(requireNotNull(directory.selected), "Fuel").client.email)
+        assertThrows(IllegalArgumentException::class.java) { MailFields(client, "Fuel", "  ") }
+        Unit
+    }
+
     private fun metadata(file: File) = ZipFile(file).use { zip ->
         zip.getInputStream(zip.getEntry("metadata.json")).reader().use { JsonParser.parseReader(it).asJsonObject }
     }

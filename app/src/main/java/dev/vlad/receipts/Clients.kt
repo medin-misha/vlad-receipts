@@ -98,7 +98,10 @@ internal fun ColumnScope.ClientsTab(store: ClientStore) {
 }
 
 @Composable
-internal fun ClientRow(client: Client, select: () -> Unit, enabled: Boolean = true, trailing: @Composable () -> Unit = {}) {
+internal fun ClientRow(
+    client: Client, select: () -> Unit, enabled: Boolean = true, showEmail: Boolean = true,
+    trailing: @Composable () -> Unit = {}
+) {
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = Color.White) {
         Row(Modifier.clickable(enabled = enabled, onClick = select).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(42.dp).background(Leaf, RoundedCornerShape(14.dp)), Alignment.Center) {
@@ -106,7 +109,7 @@ internal fun ClientRow(client: Client, select: () -> Unit, enabled: Boolean = tr
             }
             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                 Text(client.name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                Text(client.email, color = Muted, fontSize = 14.sp)
+                if (showEmail) Text(client.email, color = Muted, fontSize = 14.sp)
             }
             trailing()
         }
@@ -163,7 +166,10 @@ internal fun ClientEditor(existing: Client?, close: () -> Unit, save: (Client) -
 }
 
 @Composable
-internal fun ClientPicker(store: ClientStore, selected: Client?, enabled: Boolean = true, select: (Client) -> Unit) {
+internal fun ClientPicker(
+    store: ClientStore, selected: Client?, enabled: Boolean = true, showEmail: Boolean = true,
+    select: (Client) -> Unit
+) {
     var choosing by rememberSaveable { mutableStateOf(false) }
     var adding by rememberSaveable { mutableStateOf(false) }
     val clients = store.directory.clients
@@ -175,7 +181,7 @@ internal fun ClientPicker(store: ClientStore, selected: Client?, enabled: Boolea
             Text(stringResource(if (clients.isEmpty()) R.string.add_client else R.string.select_client))
         }
     } else {
-        ClientRow(selected, { choosing = true }, enabled) { Glyph(Symbol.Forward, color = Pine) }
+        ClientRow(selected, { choosing = true }, enabled, showEmail) { Glyph(Symbol.Forward, color = Pine) }
     }
     if (choosing) AlertDialog(
         onDismissRequest = { choosing = false },

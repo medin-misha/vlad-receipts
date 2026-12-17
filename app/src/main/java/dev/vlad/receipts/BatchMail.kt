@@ -5,10 +5,12 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.text.format.Formatter
+import android.util.Patterns
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
@@ -70,7 +73,9 @@ internal fun BatchMailScreen(series: ReceiptSeries, close: () -> Unit) {
     var selectedId by rememberSaveable { mutableStateOf(directory.selected?.id) }
     var type by rememberSaveable { mutableStateOf("") }
     val client = directory.clients.find { it.id == selectedId }
-    val fields = if (client != null && type.isNotBlank()) MailFields(client, type) else null
+    var recipient by rememberSaveable(client?.id, client?.email) { mutableStateOf(client?.email.orEmpty()) }
+    val validEmail = Patterns.EMAIL_ADDRESS.matcher(recipient.trim()).matches()
+    val fields = if (client != null && validEmail && type.isNotBlank()) MailFields(client, type, recipient) else null
     var preparing by remember { mutableStateOf(false) }
     var error by remember { mutableIntStateOf(0) }
     var archives by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
@@ -143,13 +148,25 @@ internal fun BatchMailScreen(series: ReceiptSeries, close: () -> Unit) {
             if (count > 1) Text(stringResource(R.string.mail_parts, count), color = Pine)
             if (archives.isEmpty()) {
                 Text(stringResource(R.string.client), color = Muted, fontWeight = FontWeight.SemiBold)
-                ClientPicker(store, client, !preparing) { selectedId = it.id }
+                ClientPicker(store, client, enabled = !preparing, showEmail = false) { selectedId = it.id }
+                if (client != null) {
+                    OutlinedTextField(recipient, { if (it.length <= 254) recipient = it },
+                        Modifier.fillMaxWidth(), enabled = !preparing, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        label = { Text(stringResource(R.string.mail_recipient)) },
+                        isError = !validEmail,
+                        supportingText = if (!validEmail) {{ Text(stringResource(R.string.mail_invalid)) }} else null,
+                        trailingIcon = if (!preparing && recipient != client.email) {{
+                            RoundAction(Symbol.Rotate, stringResource(R.string.mail_reset_recipient),
+                                { recipient = client.email }, background = Paper)
+                        }} else null)
+                }
                 OutlinedTextField(type, { if (it.length <= 100) type = it },
                     Modifier.fillMaxWidth(), enabled = !preparing, singleLine = true,
                     label = { Text(stringResource(R.string.receipt_type)) })
                 Text(stringResource(R.string.mail_hint), color = Muted)
             } else {
-                Text(client?.email.orEmpty(), fontWeight = FontWeight.SemiBold)
+                Text(recipient.trim(), fontWeight = FontWeight.SemiBold)
                 Text(type.trim(), color = Muted)
                 archives.indices.forEach { index ->
                     OutlinedButton({ open(index) }, Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
