@@ -16,13 +16,13 @@ internal fun takeBurst(
     executor: Executor,
     count: Int,
     active: () -> Boolean,
-    done: (List<ByteArray>) -> Unit
+    done: (List<ByteBuffer>) -> Unit
 ) {
     require(count in 1..2)
-    val frames = ArrayList<ByteArray>(count)
+    val frames = ArrayList<ByteBuffer>(count)
     fun capture(remaining: Int) {
         captureFrame(camera, executor, active) { frame ->
-            if (frame != null) frames.add(frame.toByteArray())
+            if (frame != null) frames.add(frame.jpeg())
             if (remaining > 1) capture(remaining - 1) else done(frames)
         }
     }
@@ -136,9 +136,9 @@ private fun captureFrame(
 /** One shutter press requests a near-top and a near-bottom reading on a fixed stand. */
 internal fun takeFocusPair(
     camera: LifecycleCameraController, view: androidx.camera.view.PreviewView,
-    active: () -> Boolean, done: (List<ByteArray>) -> Unit
+    active: () -> Boolean, done: (List<ByteBuffer>) -> Unit
 ) {
-    val frames = mutableListOf<ByteArray>()
+    val frames = mutableListOf<ByteBuffer>()
     fun part(y: Float) {
         focusReceipt(camera, view, FocusTarget(.36f, y)) { result ->
             if (!active()) return@focusReceipt

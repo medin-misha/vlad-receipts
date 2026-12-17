@@ -62,6 +62,7 @@ import androidx.lifecycle.Observer
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -320,7 +321,7 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
         val shot = PendingShot(automatic, pipeline, sweep?.targets?.size ?: 1)
         pending = shot
         val active = { attached && pending === shot && resumed && model.screen == Screen.Camera && model.mode == mode }
-        val done: (List<ByteArray>) -> Unit = { frames ->
+        val done: (List<ByteBuffer>) -> Unit = { frames ->
             pending = null
             if (stack && frames.isEmpty()) model.captureFailed(false, R.string.stack_focus_error)
             else if (frames.isEmpty()) model.captureFailed(automatic)

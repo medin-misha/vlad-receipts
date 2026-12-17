@@ -17,6 +17,7 @@ internal fun adaptiveStack(best: Scan, donor: Scan, sweep: FocusSweep? = null): 
     try {
         val image = try {
             donor.takeAnalysis()?.close()
+            donor.detail = null
             sharperBands(best.image, donor.image, sweep) ?: return best
         } finally {
             donor.release()

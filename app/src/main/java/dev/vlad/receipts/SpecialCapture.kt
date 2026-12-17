@@ -6,13 +6,13 @@ import java.nio.ByteBuffer
 
 internal enum class CaptureMode { NORMAL, LONG, STACK }
 
-internal fun decodeSection(bytes: ByteArray, side: Int): Bitmap {
-    val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+internal fun decodeSection(bytes: ByteBuffer, side: Int): Bitmap {
+    val source = ImageDecoder.createSource(bytes.duplicate())
     return Scan.bitmap(source, side)
 }
 
 /** A conservative stack can decline the pair. Keep the best single exposure in that case. */
-internal fun focusPair(frames: List<ByteArray>): Pair<Scan, Boolean> {
+internal fun focusPair(frames: List<ByteBuffer>): Pair<Scan, Boolean> {
     val first = decodeSection(frames.first(), 2560)
     val second = try {
         decodeSection(frames.last(), 2560)

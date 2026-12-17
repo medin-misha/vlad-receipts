@@ -10,6 +10,7 @@ import org.opencv.core.MatOfByte
 import org.opencv.core.MatOfFloat
 import org.opencv.core.MatOfPoint
 import org.opencv.core.MatOfPoint2f
+import org.opencv.core.Point
 import org.opencv.imgproc.Imgproc
 import org.opencv.video.Video
 
@@ -17,6 +18,9 @@ import org.opencv.video.Video
 internal class ReceiptMotion(private val useOpenCv: Boolean = true) {
     private var previous = IntArray(0)
     private var pixels = ByteArray(0)
+    private var reference = ByteArray(0)
+    private var referenceArea: Paper? = null
+    private var referencePoints = emptyArray<Point>()
     private var width = 0
     private var previousBox: Paper? = null
 
@@ -28,6 +32,7 @@ internal class ReceiptMotion(private val useOpenCv: Boolean = true) {
         private set
 
     fun reset() {
+        referenceArea = null
         previousBox = null
         outlineChanged = false
         focusBreathing = false
@@ -66,6 +71,7 @@ internal class ReceiptMotion(private val useOpenCv: Boolean = true) {
         // Anchor the entire stability window to one frame. A series of tiny
         // steps in the same direction must not pass as hand tremor.
         if (!steady) {
+            referenceArea = null
             gray.copyInto(previous)
             previousBox = box
         }
@@ -177,28 +183,42 @@ internal class ReceiptMotion(private val useOpenCv: Boolean = true) {
     private fun track(gray: IntArray, area: Paper): Boolean? {
         val mats = ArrayList<Mat>(7)
         fun <T : Mat> T.keep() = apply { mats.add(this) }
-        fun crop(source: IntArray): Mat {
-            if (pixels.size < area.width * area.height) pixels = ByteArray(source.size)
+        val count = area.width * area.height
+        fun copy(source: IntArray, buffer: ByteArray) {
             var n = 0
             for (y in area.top until area.bottom) for (x in area.left until area.right) {
-                pixels[n++] = source[y * width + x].toByte()
-            }
-            return Mat(area.height, area.width, CvType.CV_8UC1).keep().apply {
-                put(0, 0, pixels, 0, n)
+                buffer[n++] = source[y * width + x].toByte()
             }
         }
+        fun mat(buffer: ByteArray) = Mat(area.height, area.width, CvType.CV_8UC1).keep().apply {
+            put(0, 0, buffer, 0, count)
+        }
         try {
-            val before = crop(previous)
-            val corners = MatOfPoint().keep()
-            Imgproc.goodFeaturesToTrack(before, corners, 64, 0.02, 6.0)
-            if (corners.rows() < 8) return null
+            // Cache only Java data. Dropping an analyzer never leaves native storage pinned.
+            val rebuild = referenceArea != area
+            if (rebuild) {
+                referenceArea = null
+                if (reference.size < count) reference = ByteArray(gray.size)
+                copy(previous, reference)
+            }
+            if (!rebuild && referencePoints.size < 8) return null
+            val before = mat(reference)
+            if (rebuild) {
+                val corners = MatOfPoint().keep()
+                Imgproc.goodFeaturesToTrack(before, corners, 64, 0.02, 6.0)
+                referencePoints = if (corners.rows() < 8) emptyArray() else corners.toArray()
+                referenceArea = area
+                if (referencePoints.isEmpty()) return null
+            }
+            if (pixels.size < count) pixels = ByteArray(gray.size)
+            copy(gray, pixels)
             val start = MatOfPoint2f().keep()
-            corners.convertTo(start, CvType.CV_32F)
+            start.fromArray(*referencePoints)
             val end = MatOfPoint2f().keep()
             val status = MatOfByte().keep()
             val error = MatOfFloat().keep()
-            Video.calcOpticalFlowPyrLK(before, crop(gray), start, end, status, error)
-            val from = start.toArray()
+            Video.calcOpticalFlowPyrLK(before, mat(pixels), start, end, status, error)
+            val from = referencePoints
             val to = end.toArray()
             val found = status.toArray()
             val loss = error.toArray()

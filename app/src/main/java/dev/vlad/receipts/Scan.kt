@@ -13,12 +13,15 @@ data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean
     // Only the live burst retains an OCR sample. Copies for the editor never inherit it.
     internal var refocus: FocusTarget? = null
     internal var analysis: TextSample? = null
+    internal var detail: DetailSample? = null
+    internal fun takeDetail(): DetailSample? = detail.also { detail = null }
     internal var outline: CaptureOutline? = null
     internal var recognizedArea: ReceiptDetector.Paper? = null
 
     internal fun takeAnalysis(): TextSample? = analysis.also { analysis = null }
 
     internal fun release() {
+        detail = null
         takeAnalysis()?.close()
         image.recycle()
     }
@@ -26,7 +29,7 @@ data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean
     /** Only call before the selected shot is displayed, with no outstanding OCR reader. */
     internal fun forReview(): Scan {
         if (quality != Quality.CLEAR) return this
-        val photo = image.cropReceipt()
+        val photo = image.cropReceipt(outline?.paper, takeDetail())
         if (photo === image) return this
         release()
         return copy(image = photo)
@@ -60,7 +63,7 @@ data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean
         ): Scan {
             val native = automatic && OpenCvRuntime.available
             val bitmap = bitmap(source, native = native)
-            if (!automatic) return Scan(bitmap, inspect(bitmap), fromCamera)
+            if (!automatic) return inspect(bitmap, fromCamera)
             return processAutomatic(bitmap, fromCamera, retainAnalysis)
         }
 
@@ -69,14 +72,20 @@ data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean
         ): Scan {
             if (OpenCvRuntime.available) return automaticScan(bitmap, retainAnalysis = retainAnalysis, sweep = sweep)
 
-            return Scan(bitmap, inspect(bitmap), fromCamera)
+            return inspect(bitmap, fromCamera)
         }
 
-        private fun inspect(image: Bitmap): Quality {
+        private fun inspect(image: Bitmap, fromCamera: Boolean): Scan {
             val sample = DetailSample(image)
-            val area = ReceiptDetector().observe(sample.gray, sample.width, sample.height)
+            val area = ReceiptDetector(allowCurvedGrip = true).observe(sample.gray, sample.width, sample.height)
                 .qualityArea(sample.width, sample.height)
-            return Sharpness.check(sample.gray, sample.width, sample.height, area)
+            val quality = Sharpness.check(sample.gray, sample.width, sample.height, area)
+            return Scan(image, quality, fromCamera).also {
+                if (quality == Quality.CLEAR) {
+                    it.detail = sample
+                    it.outline = CaptureOutline(sample.width, sample.height, area, null)
+                }
+            }
         }
     }
 }
@@ -85,7 +94,7 @@ data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean
  * the OCR and duplicate check before deciding what can safely be discarded. */
 internal suspend fun Scan.automaticPhoto(approval: suspend () -> Unit, debug: CameraDebugLog?): Bitmap {
     val frame = outline
-    val output = image.cropReceipt(frame?.paper)
+    val output = image.cropReceipt(frame?.paper, takeDetail())
     if (output !== image) {
         debug?.record("Crop contour ${image.width}x${image.height} -> ${output.width}x${output.height}")
         return output
@@ -106,9 +115,11 @@ internal suspend fun Scan.automaticPhoto(approval: suspend () -> Unit, debug: Ca
 }
 
 /** The caller owns a new bitmap only when the crop succeeds. */
-internal fun Bitmap.cropReceipt(verified: ReceiptDetector.Paper? = null): Bitmap {
+internal fun Bitmap.cropReceipt(
+    verified: ReceiptDetector.Paper? = null, cached: DetailSample? = null
+): Bitmap {
     val crop = try {
-        val sample = DetailSample(this)
+        val sample = cached ?: DetailSample(this)
         receiptCrop(sample.gray, sample.width, sample.height, width, height, verified)
     } catch (_: OutOfMemoryError) {
         null

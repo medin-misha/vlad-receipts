@@ -10,6 +10,7 @@ import androidx.core.graphics.createBitmap
 import androidx.lifecycle.viewModelScope
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -49,7 +50,7 @@ class AutomaticCropSaveTest {
             withTimeout(30_000) {
                 withContext(Dispatchers.Main) {
                     model.resumeSeries(batch)
-                    model.capture(listOf(bytes), PreviewSample(gray, image.width))
+                    model.capture(listOf(ByteBuffer.wrap(bytes)), PreviewSample(gray, image.width))
                     while (model.busy != null) delay(10)
                     assertEquals(model.message, 1, model.sessionCount)
                 }

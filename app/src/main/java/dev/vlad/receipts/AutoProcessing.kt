@@ -108,6 +108,7 @@ internal fun automaticScan(
         val scan = Scan(image, if (zones.blurry) Quality.BLURRY else quality, true, zones.score)
         scan.refocus = focus?.target()
         if (retainAnalysis && scan.quality == Quality.CLEAR) {
+            scan.detail = detail
             scan.analysis = text
             retained = true
         }

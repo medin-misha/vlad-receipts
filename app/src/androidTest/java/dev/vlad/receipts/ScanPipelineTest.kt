@@ -302,6 +302,8 @@ class ScanPipelineTest {
         assertTrue(motion.steady(slight, 480, 720, box))
         val drift = IntArray(pixels.size) { pixels[(it + 4) % pixels.size] }
         assertFalse(motion.steady(drift, 480, 720, box))
+        assertTrue(motion.steady(drift, 480, 720, box))
+        assertTrue(motion.steady(drift, 480, 720, box.copy(top = 2)))
         motion.reset()
         assertFalse(motion.steady(pixels, 480, 720, box))
         val moved = IntArray(pixels.size) { pixels[(it + 6) % pixels.size] }

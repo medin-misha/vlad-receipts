@@ -4,7 +4,7 @@ import kotlinx.coroutines.CancellationException
 
 private val shotOrder = compareBy<Scan>({ it.quality == Quality.CLEAR }, { it.score })
 
-internal fun bestShot(frames: List<ByteArray>, decode: (ByteArray) -> Scan): Scan {
+internal fun <T : Any> bestShot(frames: List<T>, decode: (T) -> Scan): Scan {
     val iterator = frames.iterator()
     return selectShot({ if (iterator.hasNext()) iterator.next() else null }, decode = decode)
 }

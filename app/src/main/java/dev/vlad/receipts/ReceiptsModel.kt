@@ -332,7 +332,7 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
     internal fun startBurst(sweep: FocusSweep?) = ShotPipeline(viewModelScope, sweep = sweep)
 
     internal fun capture(
-        frames: List<ByteArray>, preview: PreviewSample?, pipeline: ShotPipeline? = null,
+        frames: List<ByteBuffer>, preview: PreviewSample?, pipeline: ShotPipeline? = null,
         timing: CaptureClock? = null
     ) {
         val active = activeSeries
@@ -365,7 +365,7 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
                 }
                 val scan = pipeline?.finish() ?: withContext(Dispatchers.Default) {
                     bestShot(frames) { bytes ->
-                        val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+                        val source = ImageDecoder.createSource(bytes.duplicate())
                         Scan.decode(source, fromCamera = true, automatic = automatic)
                     }
                 }
@@ -446,7 +446,7 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
     }
 
     @StringRes
-    private fun appendSection(frames: List<ByteArray>): Int? {
+    private fun appendSection(frames: List<ByteBuffer>): Int? {
         val scan = bestShot(frames) { automaticScan(decodeSection(it, 1800), checkFrame = false) }
         if (scan.quality != Quality.CLEAR || scan.image.width >= scan.image.height) {
             scan.image.recycle()
