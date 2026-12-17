@@ -163,9 +163,11 @@ internal class AutoShutter(
         trackingSince = -1L
         searchingSince = -1L
         fun measure() = TripodFrame.measure(gray, w, h, box)
+        val heldTime = if (fixedLight?.locked == true && lens.exposureLocked && lens.locked &&
+            lens.moving != true) lens.timestamp else 0L
         fun start(pass: FocusPass, pointToAvoid: FocusTarget?): State {
             exposure.reset()
-            exposure.stable(gray, w, box, focused = false)
+            exposure.stable(gray, w, box, focused = false, heldTimestamp = heldTime)
             val sweep = FocusSweep.plan(gray, w, h, seen.focusArea ?: box, pointToAvoid)
             val target = sweep?.targets?.first() ?: FocusTarget.locate(gray, w, h, box, pointToAvoid)
             focus = FocusRequest(target, now, pass, measure(), lens, sweep)
@@ -209,7 +211,8 @@ internal class AutoShutter(
         // stationary compact sheet with fresh sharp print can use this path.
         val allowFlicker = age >= 1_200 && stableLongEnough && box.compact &&
             request.result == FocusResult.SUCCESS && measure() != null
-        val lightStable = exposure.stable(gray, w, box, allowFlicker = allowFlicker)
+        val lightStable = exposure.stable(gray, w, box, allowFlicker = allowFlicker,
+            heldTimestamp = if (verified) heldTime else 0L)
         val lockReady = fixedLight?.ready(exposure, lightStable, now, lens.ae, lens.awb) != false
         waitingFor = when {
             !lightStable -> Wait.LIGHT

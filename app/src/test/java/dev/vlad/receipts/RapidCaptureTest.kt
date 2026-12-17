@@ -52,6 +52,36 @@ class RapidCaptureTest {
         assertEquals(State.CAPTURE, unknown.feed(300, LensReading.UNKNOWN))
     }
 
+    @Test fun tripodWithBothPhysicalLocksUsesThreeSamplesBy180ms() {
+        val fixed = FixedLight(object : FixedLight.Driver {
+            override fun freeze(color: Boolean, done: (Boolean) -> Unit): Boolean {
+                done(true)
+                return true
+            }
+            override fun restore() = Unit
+        }) { it.run() }
+        val light = ExposureWindow()
+        repeat(3) { light.stable(print, w, paper) }
+        val locked = CaptureResult.CONTROL_AE_STATE_LOCKED
+        assertFalse(fixed.ready(light, true, 0, CaptureResult.CONTROL_AE_STATE_CONVERGED))
+        assertTrue(fixed.ready(light, true, 60, locked))
+        for (middle in listOf(lens(120).copy(ae = locked), lens(120), lens(60).copy(ae = locked))) {
+            val gate = AutoShutter(fixedLight = fixed)
+            gate.feed(0)
+            gate.feed(60, lens(60).copy(ae = locked))
+            requireNotNull(gate.focus).apply {
+                reused = true
+                result = FocusResult.SUCCESS
+            }
+            assertEquals(State.EXPOSURE, gate.feed(120, middle))
+            val at180 = gate.feed(180, lens(180).copy(ae = locked))
+            if (middle.exposureLocked && middle.receivedMs == 120L) assertEquals(State.CAPTURE, at180) else {
+                assertEquals(State.EXPOSURE, at180)
+                assertEquals(State.CAPTURE, gate.feed(240, lens(240).copy(ae = locked)))
+            }
+        }
+    }
+
     @Test fun handTremorKeepsTheOriginalFocusUntilCapture() {
         val gate = AutoShutter()
         val shifted = IntArray(print.size) { print[(it + 1) % print.size] }

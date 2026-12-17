@@ -20,6 +20,7 @@ internal data class LensReading(
     val awb: Int? = null
 ) {
     val locked get() = af == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED
+    val exposureLocked get() = ae == CaptureResult.CONTROL_AE_STATE_LOCKED
     val failedLock get() = af == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED
     val scanning get() = af == CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN ||
         af == CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN
