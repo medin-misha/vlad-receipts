@@ -181,7 +181,9 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
         parts = 0
         resetFeedback()
         // Each section passed its own quality check before it was joined.
-        screen = Screen.Review(Scan(image, Quality.CLEAR, true))
+        process(text(R.string.checking), text(R.string.photo_error)) {
+            Screen.Review(Scan(image, Quality.CLEAR, true).forReview())
+        }
     }
 
     private fun finishCamera() {
@@ -312,7 +314,7 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun photo(uri: Uri) = process(text(R.string.checking), text(R.string.photo_error)) {
-        Screen.Review(Scan.decode(ImageDecoder.createSource(resolver, uri), fromCamera = false))
+        Screen.Review(Scan.decode(ImageDecoder.createSource(resolver, uri), fromCamera = false).forReview())
     }
 
     private suspend fun recognize(image: Bitmap): ReceiptText.Signature? {
@@ -347,7 +349,7 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
             try {
                 if (mode == CaptureMode.STACK) {
                     val (pair, merged) = withContext(Dispatchers.Default) { focusPair(frames) }
-                    screen = Screen.Review(pair)
+                    screen = Screen.Review(withContext(Dispatchers.Default) { pair.forReview() })
                     message = text(if (merged) R.string.stack_merged else R.string.stack_single)
                     return@launch
                 }
@@ -369,7 +371,7 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (automatic) temporary = scan
                 if (!automatic) {
-                    screen = Screen.Review(scan)
+                    screen = Screen.Review(withContext(Dispatchers.Default) { scan.forReview() })
                 } else if (scan.quality != Quality.CLEAR) {
                     val hint = if (scan.quality == Quality.BLURRY) R.string.auto_blurry_hint
                         else scan.quality.advice.second
@@ -382,7 +384,12 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
                             archive, lastReceipt,
                             read = { withContext(Dispatchers.Default) { readAutomatic(scan, recognizer.value, debug) } },
                             write = { approval ->
-                                seriesStore.save(scan.image, active, null, beforePublish = approval)
+                                val photo = scan.image.cropReceipt()
+                                try {
+                                    seriesStore.save(photo, active, null, beforePublish = approval)
+                                } finally {
+                                    if (photo !== scan.image) photo.recycle()
+                                }
                             },
                             accepted = {
                                 // Only the remaining file write counts after the OCR interval.

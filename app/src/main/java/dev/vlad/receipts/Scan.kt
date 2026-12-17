@@ -1,8 +1,11 @@
 package dev.vlad.receipts
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
+import android.graphics.Paint
+import androidx.core.graphics.createBitmap
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -16,6 +19,15 @@ data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean
     internal fun release() {
         takeAnalysis()?.close()
         image.recycle()
+    }
+
+    /** Only call before the selected shot is displayed, with no outstanding OCR reader. */
+    internal fun forReview(): Scan {
+        if (quality != Quality.CLEAR) return this
+        val photo = image.cropReceipt()
+        if (photo === image) return this
+        release()
+        return copy(image = photo)
     }
 
     fun rotated() = copy(
@@ -61,5 +73,26 @@ data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean
             val sample = DetailSample(image)
             return Sharpness.check(sample.gray, sample.width, sample.height)
         }
+    }
+}
+
+/** The caller owns a new bitmap only when the crop succeeds. */
+internal fun Bitmap.cropReceipt(): Bitmap {
+    try {
+        val sample = DetailSample(this)
+        val crop = receiptCrop(sample.gray, sample.width, sample.height, width, height) ?: return this
+        val box = crop.bounds
+        if (crop.angle == 0.0) return Bitmap.createBitmap(this, box.left, box.top, box.width, box.height)
+        val result = createBitmap(box.width, box.height)
+        result.density = density
+        Canvas(result).apply {
+            translate(-box.left.toFloat(), -box.top.toFloat())
+            rotate(Math.toDegrees(crop.angle).toFloat())
+            drawBitmap(this@cropReceipt, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
+        }
+        return result
+    } catch (_: OutOfMemoryError) {
+        // The original can still be encoded when there is no room for a second raster.
+        return this
     }
 }

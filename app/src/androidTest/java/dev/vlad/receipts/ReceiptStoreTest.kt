@@ -30,7 +30,7 @@ class ReceiptStoreTest {
         )).use { rows -> buildSet { while (rows.moveToNext()) add(rows.getLong(0)) } }
     }
 
-    @Test fun savesFullFrameJpegWithBackgroundOnAllSides() = runBlocking {
+    @Test fun reviewAndJpegKeepASmallMarginOnAllSides() = runBlocking {
         val image = createBitmap(720, 1200).apply { eraseColor(Color.DKGRAY) }
         val canvas = Canvas(image)
         val paint = Paint().apply { color = Color.WHITE }
@@ -38,25 +38,29 @@ class ReceiptStoreTest {
         paint.color = Color.BLACK
         paint.textSize = 30f
         for (y in 160..1060 step 48) canvas.drawText("TEST ITEM     1.99", 170f, y.toFloat(), paint)
-        val uri = store.save(image)
+        val review = Scan(image, Quality.CLEAR, true).forReview()
+        assertTrue(image.isRecycled)
+        val uri = store.save(review.image)
         try {
             val receipt = store.list().single { it.uri == uri }
             assertEquals("image/jpeg", receipt.mimeType)
             assertTrue(receipt.name.endsWith(".jpg"))
             val saved = store.preview(receipt)
             try {
-                assertEquals(image.width, saved.width)
-                assertEquals(image.height, saved.height)
-                for ((x, y) in listOf(70 to 600, 650 to 600, 360 to 45, 360 to 1155)) {
+                assertEquals(462, review.image.width)
+                assertEquals(1042, review.image.height)
+                assertEquals(review.image.width, saved.width)
+                assertEquals(review.image.height, saved.height)
+                for ((x, y) in listOf(4 to 500, 457 to 500, 230 to 4, 230 to 1037)) {
                     assertTrue(Color.red(saved.getPixel(x, y)) < 80)
                 }
-                assertTrue(Color.red(saved.getPixel(560, 600)) > 240)
+                assertTrue(Color.red(saved.getPixel(440, 500)) > 240)
             } finally {
                 saved.recycle()
             }
         } finally {
             resolver.delete(uri, null, null)
-            image.recycle()
+            review.release()
         }
     }
 

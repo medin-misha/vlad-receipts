@@ -81,7 +81,7 @@ internal fun automaticScan(image: Bitmap, checkFrame: Boolean = true, retainAnal
     val gray = detail.gray
     val w = detail.width
     val h = detail.height
-    // The outline guides capture and focus only. Keep the entire frame for OCR and storage.
+    // Keep the entire frame through shot selection and OCR. Only the archive writer crops it.
     val seen = if (checkFrame) CameraDetector().observe(gray, w, h) else null
     if (seen?.clipped == true) return Scan(image, Quality.CLIPPED, true)
     val base = Sharpness.check(gray, w, h)

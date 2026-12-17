@@ -1,5 +1,6 @@
 import dev.vlad.receipts.Quality
 import dev.vlad.receipts.Sharpness
+import dev.vlad.receipts.receiptCrop
 import dev.vlad.receipts.toLumaInPlace
 import java.awt.*
 import java.awt.datatransfer.DataFlavor
@@ -14,7 +15,7 @@ import kotlin.math.roundToInt
 private val pine = Color(0x125844)
 private val ink = Color(0x142D26)
 private val paper = Color(0xF7F8F3)
-private data class Preview(val image: BufferedImage, val status: String)
+private data class Preview(val original: BufferedImage, val image: BufferedImage, val status: String)
 
 private fun process(file: File): Preview {
     val source = ImageIO.createImageInputStream(file).use { stream ->
@@ -46,10 +47,23 @@ private fun process(file: File): Preview {
         Quality.TOO_SMALL -> "Photo too small"
         else -> "Not enough detail"
     }
-    return Preview(original, "$status    ·    Preview $w × $h px")
+    val crop = receiptCrop(gray, w, h)
+    val image = if (crop == null) original else {
+        val box = crop.bounds
+        BufferedImage(box.width, box.height, BufferedImage.TYPE_INT_RGB).apply {
+            createGraphics().apply {
+                setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+                translate(-box.left, -box.top)
+                rotate(crop.angle)
+                drawImage(original, 0, 0, null)
+                dispose()
+            }
+        }
+    }
+    return Preview(original, image, "$status    ·    Preview $w × $h → ${image.width} × ${image.height} px")
 }
 
-private class PhotoPane : JPanel() {
+private class PhotoPane(private val title: String) : JPanel() {
     var photo: BufferedImage? = null
     init { isOpaque = false }
 
@@ -60,7 +74,7 @@ private class PhotoPane : JPanel() {
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
         g.color = ink
         g.font = font.deriveFont(Font.BOLD, 17f)
-        g.drawString("Full frame", 4, 21)
+        g.drawString(title, 4, 21)
         g.color = Color(0xE3EAE4)
         g.fillRoundRect(0, 36, width, height - 36, 24, 24)
         photo?.let { image ->
@@ -75,7 +89,8 @@ private class PhotoPane : JPanel() {
 }
 
 private class PreviewPanel(sample: File) : JPanel(BorderLayout(0, 18)) {
-    private val pane = PhotoPane()
+    private val original = PhotoPane("Full frame")
+    private val pane = PhotoPane("Result")
     private val status = JLabel("Opening photo…")
     private var generation = 0
 
@@ -100,7 +115,11 @@ private class PreviewPanel(sample: File) : JPanel(BorderLayout(0, 18)) {
             })
         }, BorderLayout.EAST)
         add(header, BorderLayout.NORTH)
-        add(pane, BorderLayout.CENTER)
+        add(JPanel(GridLayout(1, 2, 16, 0)).apply {
+            isOpaque = false
+            add(original)
+            add(pane)
+        }, BorderLayout.CENTER)
         add(status.apply { foreground = pine; font = font.deriveFont(Font.BOLD, 15f) }, BorderLayout.SOUTH)
         transferHandler = object : TransferHandler() {
             override fun canImport(support: TransferSupport) = support.isDataFlavorSupported(DataFlavor.javaFileListFlavor)
@@ -115,6 +134,7 @@ private class PreviewPanel(sample: File) : JPanel(BorderLayout(0, 18)) {
     }
 
     fun showImage(result: Preview) {
+        original.photo = result.original
         pane.photo = result.image
         status.text = result.status
         repaint()
@@ -129,6 +149,7 @@ private class PreviewPanel(sample: File) : JPanel(BorderLayout(0, 18)) {
                 if (id != generation) return
                 try { showImage(get()) }
                 catch (_: Exception) {
+                    original.photo = null
                     pane.photo = null
                     status.text = "Could not open this file. Choose a JPEG or PNG image."
                     repaint()
@@ -157,7 +178,7 @@ fun main(args: Array<String>) {
         screen.createGraphics().apply { view.printAll(this); dispose() }
         ImageIO.write(screen, "png", File(args[3]))
         println(result.status)
-        return
+        kotlin.system.exitProcess(0)
     }
     SwingUtilities.invokeLater {
         UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())

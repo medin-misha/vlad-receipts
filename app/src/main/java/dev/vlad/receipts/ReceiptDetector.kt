@@ -4,7 +4,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** A light paper region with multiple rows of dark strokes, in either sensor orientation. */
-class ReceiptDetector {
+class ReceiptDetector(private val allowCurvedGrip: Boolean = false) {
     data class Paper(val left: Int, val top: Int, val right: Int, val bottom: Int) {
         val width get() = right - left
         val height get() = bottom - top
@@ -317,6 +317,17 @@ class ReceiptDetector {
                     !hasOutsideInk(gray, w, box, inner, checkStrokes = true, paperFloor = threshold)) {
                     best = inner
                     continue
+                }
+                // Only final cropping can accept this weaker hypothesis. The cropper
+                // verifies all four curved edges and checks the discarded area for ink.
+                if (allowCurvedGrip && touchesEdge) {
+                    val held = ReceiptCorners.withoutProtrusions(gray, w, box, threshold, curved = true)
+                    if (held != null && held.width * held.height >= minArea &&
+                        held.centerDistance(w, h) < (best?.centerDistance(w, h) ?: Double.MAX_VALUE) &&
+                        printed(gray, w, held, paper)) {
+                        best = held
+                        continue
+                    }
                 }
             }
             if (size < box.width * box.height * .58) {

@@ -41,6 +41,15 @@ class HeldReceiptTest {
         }
     }
 
+    @Test fun cropKeepsHiddenMarginsAndLeavesHandsOutsideInBothOrientations() {
+        for (light in listOf(95, 180, 225)) {
+            val gray = photo(light = light)
+            val rotated = IntArray(gray.size) { gray[(h - 1 - it % h) * w + it / h] }
+            assertEquals(ReceiptCrop(Paper(85, 45, 275, 435)), receiptCrop(gray, w, h))
+            assertEquals(ReceiptCrop(Paper(45, 85, 435, 275)), receiptCrop(rotated, h, w))
+        }
+    }
+
     @Test fun shortEdgesSurviveAShadowAndACoveredCorner() {
         val gray = photo(inset = w)
         val noise = java.util.Random(27)
@@ -59,6 +68,8 @@ class HeldReceiptTest {
         }
         // Keep the small six-pixel bulge on the left as we would a curled edge.
         assertEquals(sheet.copy(left = 84), ReceiptDetector().find(gray, w, h))
+        val crop = checkNotNull(receiptCrop(gray, w, h))
+        assertTrue(crop.bounds.left <= 80 && crop.bounds.top <= 46 && crop.bounds.bottom >= 434)
     }
 
     @Test fun realCutAndExtraPricesOutsideTheProposedBoxVetoRecovery() {

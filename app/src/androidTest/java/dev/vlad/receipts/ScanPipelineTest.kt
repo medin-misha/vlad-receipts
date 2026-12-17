@@ -169,6 +169,10 @@ class ScanPipelineTest {
         assertSame(source, scan.image)
         assertEquals(Color.DKGRAY, scan.image.getPixel(0, 0))
         assertEquals(page.getPixel(0, 385), scan.image.getPixel(120, 505))
+        val cropped = scan.image.cropReceipt()
+        assertTrue(cropped.width in 490..520 && cropped.height in 1210..1240)
+        cropped.recycle()
+        assertFalse(scan.image.isRecycled)
         val client = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         try {
             assertNotNull(readAutomatic(scan.image, client))

@@ -9,7 +9,7 @@ object ReceiptCorners {
     /** A hand can join the paper to the frame. Estimate each affected side
      * from the visible runs, before requiring an unobstructed outer margin. */
     internal fun withoutProtrusions(
-        gray: IntArray, w: Int, box: ReceiptDetector.Paper, threshold: Int
+        gray: IntArray, w: Int, box: ReceiptDetector.Paper, threshold: Int, curved: Boolean = false
     ): ReceiptDetector.Paper? {
         val short = min(box.width, box.height)
         val tolerance = max(1.75, short * .008)
@@ -25,23 +25,43 @@ object ReceiptCorners {
                 if (d < minimum && ++near >= length * .4) return 0
                 samples[i] = if (d < depth / 2) d else -1
             }
+            if (curved) {
+                // A short run reaching the rim may be a finger. A true clipped
+                // curve approaches it gradually, leaving samples at depths 1, 2, ...
+                var contact = 0
+                var visible = 0
+                var distance = depth
+                for (d in samples) {
+                    if (d == 0) contact++
+                    if (d > 0) {
+                        visible++
+                        distance = min(distance, d)
+                    }
+                }
+                if (contact == 0 || contact * 4 > length || visible < length / 2) return 0
+                return if (distance >= minimum) distance else 0
+            }
             val line = fit(samples, tolerance) ?: return 0
             // Round outward at the farther tip, including a tip hidden by a finger.
             val distance = line.intercept + min(0.0, length * line.slope)
             return if (distance >= minimum) distance.toInt() else 0
         }
         val origin = box.top * w + box.left
-        val left = inset(origin, w, 1, box.height, box.width)
-        val right = inset(origin + box.width - 1, w, -1, box.height, box.width)
-        val top = inset(origin, 1, w, box.width, box.height)
-        val bottom = inset(origin + (box.height - 1) * w, 1, -w, box.width, box.height)
+        val left = if (curved && box.left != 0) 0 else inset(origin, w, 1, box.height, box.width)
+        val right = if (curved && box.right != w) 0 else inset(origin + box.width - 1, w, -1, box.height, box.width)
+        val top = if (curved && box.top != 0) 0 else inset(origin, 1, w, box.width, box.height)
+        val bottom = if (curved && box.bottom != gray.size / w) 0 else
+            inset(origin + (box.height - 1) * w, 1, -w, box.width, box.height)
         if (left + right + top + bottom == 0) return null
         return ReceiptDetector.Paper(box.left + left, box.top + top, box.right - right, box.bottom - bottom)
     }
 
-    private class Edges(val left: IntArray, val right: IntArray, val top: IntArray, val bottom: IntArray)
+    internal class Edges(
+        val left: IntArray, val right: IntArray, val top: IntArray, val bottom: IntArray,
+        val threshold: Int, val contrast: Int
+    )
 
-    private fun sampleEdges(gray: IntArray, w: Int, h: Int, sheet: ReceiptDetector.Paper, minThreshold: Int): Edges? {
+    internal fun sampleEdges(gray: IntArray, w: Int, h: Int, sheet: ReceiptDetector.Paper, minThreshold: Int): Edges? {
         require(gray.size == w * h)
         val width = sheet.width
         val height = sheet.height
@@ -91,7 +111,7 @@ object ReceiptCorners {
         }
 
         return Edges(edge(height, width, w, 1, false), edge(height, width, w, 1, true),
-            edge(width, height, 1, w, false), edge(width, height, 1, w, true))
+            edge(width, height, 1, w, false), edge(width, height, 1, w, true), threshold, contrast)
     }
 
     internal data class Vertex(val x: Float, val y: Float, val horizontalSlope: Float, val verticalSlope: Float)
@@ -150,6 +170,10 @@ object ReceiptCorners {
 
     fun find(gray: IntArray, w: Int, h: Int, sheet: ReceiptDetector.Paper, minThreshold: Int = 0): FloatArray? {
         val edges = sampleEdges(gray, w, h, sheet, minThreshold) ?: return null
+        return find(edges, w, h, sheet)
+    }
+
+    internal fun find(edges: Edges, w: Int, h: Int, sheet: ReceiptDetector.Paper): FloatArray? {
         val width = sheet.width
         val height = sheet.height
         val tolerance = max(1.75, min(width, height) * 0.008)
