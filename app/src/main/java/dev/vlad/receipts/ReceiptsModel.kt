@@ -332,7 +332,8 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    internal fun startBurst(sweep: FocusSweep?) = ShotPipeline(viewModelScope, sweep = sweep)
+    internal fun startBurst(sweep: FocusSweep?) =
+        ShotPipeline(viewModelScope, sweep = sweep, debug = debugSessions.current)
 
     internal fun capture(
         frames: List<ByteBuffer>, preview: PreviewSample?, pipeline: ShotPipeline? = null,

@@ -67,6 +67,18 @@ class ShotPipelineTest {
         }
     }
 
+    @Test fun sessionLogIncludesQualityEvenOnRejectedFrames() = runBlocking {
+        val log = CameraDebugLog(1) { 0 }
+        val first = scan(15.0).copy(quality = Quality.BLURRY).apply { blurSource = "roll end" }
+        val pipeline = ShotPipeline(this, debug = log, fullDecode = { first })
+        pipeline.offer(frame(1))
+        pipeline.finish().release()
+        val events = log.export()
+        assertTrue(events.contains("JPEG decode + quality"))
+        assertTrue(events.contains("result=BLURRY"))
+        assertTrue(events.contains("blur=roll end"))
+    }
+
     @Test fun delayedFirstResultDoesNotBlockTheFocusedSecondCamera() = runBlocking {
         val pipeline = ShotPipeline(this, plannedPair())
         try {

@@ -1,6 +1,7 @@
 package dev.vlad.receipts
 
 import android.graphics.ImageDecoder
+import android.os.SystemClock
 import java.nio.ByteBuffer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +35,7 @@ private fun decodeJpeg(jpeg: ByteBuffer, sweep: FocusSweep?): Scan {
 internal class ShotPipeline(
     scope: CoroutineScope,
     sweep: FocusSweep? = null,
+    private val debug: CameraDebugLog? = null,
     fullDecode: (ByteBuffer) -> Scan = { decodeJpeg(it, sweep) }
 ) {
     private data class Assessment(val target: FocusTarget? = null, val sharpRoll: Boolean = false)
@@ -56,6 +58,7 @@ internal class ShotPipeline(
                     spare = scan
                 }
             }) { bytes ->
+                val started = SystemClock.elapsedRealtime()
                 val decoded = try {
                     fullDecode(bytes)
                 } catch (error: OutOfMemoryError) {
@@ -65,6 +68,9 @@ internal class ShotPipeline(
                     plan.complete(Assessment())
                     throw error
                 }
+                debug?.record("JPEG decode + quality ${SystemClock.elapsedRealtime() - started} ms " +
+                    "result=${decoded.quality} score=${decoded.score.toInt()} " +
+                    "blur=${decoded.blurSource} sharpRoll=${decoded.sharpRoll}")
                 // A weak score alone says nothing about paper length. A rejected
                 // single shot goes through the normal failure and retry cycle.
                 if (!plan.isCompleted) {
@@ -76,7 +82,10 @@ internal class ShotPipeline(
             val other = spare
             val output = if (other != null && scan.quality != Quality.CLIPPED) {
                 spare = null
-                adaptiveStack(scan, other, sweep)
+                val started = SystemClock.elapsedRealtime()
+                adaptiveStack(scan, other, sweep).also {
+                    debug?.record("Stack ${SystemClock.elapsedRealtime() - started} ms merged=${it !== scan}")
+                }
             } else scan
             // The channel releases the winner if cancellation interrupts the transfer.
             winner.send(output)
