@@ -17,7 +17,9 @@ internal fun blurryRollEnd(gray: IntArray, w: Int, h: Int, box: Paper) =
 
 /** Compare the two ends independently with typical print on this same roll.
  * Gray is the existing detail sample. Stay inside the paper, away from its outline. */
-internal fun rollDetail(gray: IntArray, w: Int, h: Int, box: Paper): RollDetail {
+internal fun rollDetail(
+    gray: IntArray, w: Int, h: Int, box: Paper, qr: QrRegion? = QrRegion.find(gray, w, box)
+): RollDetail {
     val length = maxOf(box.width, box.height)
     val width = minOf(box.width, box.height)
     if (!box.isLongRoll(w, h) || width < 48 || length < 400) return RollDetail.INCONCLUSIVE
@@ -41,7 +43,7 @@ internal fun rollDetail(gray: IntArray, w: Int, h: Int, box: Paper): RollDetail 
                 val dx = gray[i - 1] - gray[i + 1]
                 val dy = gray[i - w] - gray[i + w]
                 val slope = maxOf(abs(dx), abs(dy))
-                if (slope >= 16) {
+                if (slope >= 16 && qr?.contains(i % w, i / w) != true) {
                     if (slope >= 42) {
                         val offset = if (abs(dx) >= abs(dy)) 3 else 3 * w
                         if (slope * 10 >= abs(gray[i - offset] - gray[i + offset]) * 7) crisp++

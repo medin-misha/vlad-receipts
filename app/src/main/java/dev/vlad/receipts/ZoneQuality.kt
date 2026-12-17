@@ -7,7 +7,7 @@ internal data class ZoneQuality(val blurry: Boolean, val score: Double)
 
 /** Frame luminance with the longer edge at most 1700 px, after Sharpness.check. */
 internal fun zoneQuality(
-    gray: Mat, area: ReceiptDetector.Paper? = null
+    gray: Mat, area: ReceiptDetector.Paper? = null, qr: QrRegion? = null
 ): ZoneQuality {
     require(!gray.empty() && gray.type() == CvType.CV_8UC1)
     // Skip the outer edges of the frame. A narrow roll may need just one column.
@@ -22,6 +22,7 @@ internal fun zoneQuality(
     val zones = TextZones()
     SharpnessBuffers().use { buffers ->
         for (row in 0 until y.lastIndex) for (col in 0 until x.lastIndex) {
+            if (qr?.contains((x[col] + x[col + 1]) / 2, (y[row] + y[row + 1]) / 2) == true) continue
             val tile = gray.submat(y[row], y[row + 1], x[col], x[col + 1])
             try {
                 zones.add(buffers.directionalEdges(tile), buffers.laplacianVariance(tile))

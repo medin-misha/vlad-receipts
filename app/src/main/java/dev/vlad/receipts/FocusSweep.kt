@@ -99,6 +99,8 @@ internal class FocusSweep private constructor(
             gray: IntArray, w: Int, h: Int, box: Paper, avoid: FocusTarget? = null, rotation: Int = 0
         ): FocusSweep? {
             if (!box.isLongRoll(w, h)) return null
+            // A symbol can span two metering bands. Locate it on the whole sheet.
+            val qr = QrRegion.find(gray, w, box)
             val horizontal = box.width > box.height
             val length = maxOf(box.width, box.height)
             // Order in the viewfinder before locking the first point in sensor coordinates.
@@ -110,7 +112,7 @@ internal class FocusSweep private constructor(
                 val to = length * (index * 5 + 4) / (AREAS * 5)
                 val band = if (horizontal) box.copy(left = box.left + from, right = box.left + to)
                     else box.copy(top = box.top + from, bottom = box.top + to)
-                FocusTarget.locate(gray, w, h, band, if (step == 0) avoid else null, preferCenter = false)
+                FocusTarget.locate(gray, w, h, band, if (step == 0) avoid else null, preferCenter = false, qr = qr)
             }
             return FocusSweep(points,
                 FocusTarget(box.left.toFloat() / w, box.top.toFloat() / h),

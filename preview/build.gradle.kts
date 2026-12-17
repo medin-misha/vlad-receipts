@@ -9,7 +9,7 @@ kotlin {
     sourceSets.main {
         kotlin.srcDir("../app/src/main/java")
         kotlin.include("Preview.kt", "**/Sharpness.kt", "**/ReceiptDetector.kt",
-            "**/ReceiptCorners.kt", "**/ReceiptCrop.kt")
+            "**/ReceiptCorners.kt", "**/ReceiptCrop.kt", "**/QrRegion.kt")
     }
 }
 application { mainClass.set("PreviewKt") }

@@ -26,12 +26,15 @@ internal data class FocusTarget(val x: Float, val y: Float) {
     companion object {
         fun locate(
             gray: IntArray, w: Int, h: Int, box: Paper,
-            avoid: FocusTarget? = null, preferCenter: Boolean = box.centerFocus(w, h)
+            avoid: FocusTarget? = null, preferCenter: Boolean = box.centerFocus(w, h),
+            qr: QrRegion? = QrRegion.find(gray, w, box)
         ): FocusTarget {
             val center = FocusTarget((box.left + box.right) / (2f * w), (box.top + box.bottom) / (2f * h))
             val short = minOf(box.width, box.height)
-            // Only move to a high-contrast stroke if metering at the center failed.
-            if (short < 8 || avoid == null && preferCenter) return center
+            if (short < 8) return center
+            // Keep the usual centre target unless it lands on the QR symbol.
+            if (avoid == null && preferCenter && qr?.contains((box.left + box.right) / 2,
+                    (box.top + box.bottom) / 2) != true) return center
             val dx = maxOf(1, box.width / 12)
             val dy = maxOf(1, box.height / 12)
             val area = Paper(box.left + dx, box.top + dy, box.right - dx, box.bottom - dy)
@@ -57,6 +60,7 @@ internal data class FocusTarget(val x: Float, val y: Float) {
                     var py = 0
                     for (y in top until minOf(top + side, area.bottom)) {
                         for (x in left until minOf(left + side, area.right)) {
+                            if (qr?.contains(x, y) == true) continue
                             val i = y * w + x
                             val gx = maxOf(gray[i - 1], gray[i + 1]) - gray[i] >= 20
                             val gy = maxOf(gray[i - w], gray[i + w]) - gray[i] >= 20

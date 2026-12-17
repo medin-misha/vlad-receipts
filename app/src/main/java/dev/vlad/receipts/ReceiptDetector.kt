@@ -335,7 +335,11 @@ class ReceiptDetector(private val allowCurvedGrip: Boolean = false) {
                     }
                 }
             }
-            if (size < box.width * box.height * .58) {
+            // A large QR symbol isolates many light modules from the paper.
+            // Recover only a bounded sheet with four independently fitted edges.
+            if (size < box.width * box.height * .58 && (touchesEdge || !compact ||
+                    ReceiptCorners.find(gray, w, h, box, threshold) == null ||
+                    QrRegion.find(gray, w, box) == null)) {
                 // A narrow roll joined to a band of lit table can be too
                 // sparse for a sheet. Retry without declaring it clipped.
                 if (touchesEdge && w / 2 in left until right && h / 2 in top until bottom)

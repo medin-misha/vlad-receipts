@@ -107,17 +107,20 @@ internal fun automaticScan(
     }.observe(gray, w, h) else null
     if (seen?.clipped == true) return Scan(image, Quality.CLIPPED, true)
     val area = seen?.qualityArea(w, h) ?: aligned?.takeIf { it.w == w && it.h == h }?.paper
-    val base = Sharpness.check(gray, w, h, area)
+    val region = area ?: Paper(0, 0, w, h)
+    val qr = QrRegion.find(gray, w, region)
+    val base = Sharpness.check(gray, w, h, area, qr)
     val sheet = seen?.box
     val roll = sweep?.imagePaper(w, h) ?: seen?.focusArea ?: sheet?.takeIf { seen.printed && it.isLongRoll(w, h) }
     if (base != Quality.CLEAR && !(base == Quality.BLURRY && roll != null)) return Scan(image, base, true)
-    if (localGlare(gray, w, h, area ?: Paper(0, 0, w, h))) return Scan(image, Quality.BRIGHT, true)
-    val ends = if (base == Quality.CLEAR && roll != null) rollDetail(gray, w, h, roll) else null
+    if (localGlare(gray, w, h, region)) return Scan(image, Quality.BRIGHT, true)
+    val ends = if (base == Quality.CLEAR && roll != null) rollDetail(gray, w, h, roll, qr) else null
     val quality = if (ends == RollDetail.SOFT_END) Quality.BLURRY else base
     val text = TextSample(image)
     var retained = false
     return try {
-        val zones = zoneQuality(text.gray(), area?.scaleOut(w, h, text.color.width, text.color.height))
+        val zones = zoneQuality(text.gray(), area?.scaleOut(w, h, text.color.width, text.color.height),
+            qr?.scaled(text.color.width.toFloat() / w, text.color.height.toFloat() / h))
         val scan = Scan(image, if (zones.blurry) Quality.BLURRY else quality, true, zones.score)
         scan.blurSource = when {
             base == Quality.BLURRY -> "detail"
