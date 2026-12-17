@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.TorchState
 import androidx.camera.core.ZoomState
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.view.CameraController
@@ -42,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -142,11 +144,19 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     ImmersiveMode()
+    val window = LocalWindowInfo.current.containerSize
     val camera = remember { LifecycleCameraController(context).apply {
         setEnabledUseCases(CameraController.IMAGE_CAPTURE)
+        // Match stream proportions. Some cameras crop the 4:3 analysis stream
+        // differently from a 16:9 preview, shifting both the overlay and focus.
+        val wide = maxOf(window.width, window.height) * 2 >= minOf(window.width, window.height) * 3
+        val aspect = if (wide) AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+            else AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+        previewResolutionSelector = ResolutionSelector.Builder().setAspectRatioStrategy(aspect).build()
         imageAnalysisResolutionSelector = ResolutionSelector.Builder()
+            .setAspectRatioStrategy(aspect)
             .setResolutionStrategy(ResolutionStrategy(
-                Size(ANALYSIS_LONG_EDGE, ANALYSIS_LONG_EDGE * 3 / 4),
+                Size(ANALYSIS_LONG_EDGE, if (wide) ANALYSIS_LONG_EDGE * 9 / 16 else ANALYSIS_LONG_EDGE * 3 / 4),
                 ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
             ))
             .build()
