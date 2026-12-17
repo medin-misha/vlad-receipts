@@ -78,10 +78,22 @@ internal data class ReportItem(
     val parts: List<ReportItem>
 )
 
+internal data class BatchOutcomes(val created: Int, val duplicates: Int, val rejected: Int) {
+    val empty get() = created == 0 && duplicates == 0 && rejected == 0
+}
+
 internal data class BatchReport(
     val id: String, val clientBatchId: String, val status: String, val finished: Boolean,
-    val count: Int, val items: List<ReportItem>, val summary: Map<String, Int>, val date: String
-)
+    val count: Int, val items: List<ReportItem>, val summary: Map<String, Int>, val date: String,
+    private val totals: BatchOutcomes? = null
+) {
+    // Older outbox records and some detail responses only have per-file outcomes.
+    val outcomes get() = BatchOutcomes(
+        maxOf(totals?.created ?: 0, items.count { it.outcome == "created" }),
+        maxOf(totals?.duplicates ?: 0, items.count { it.outcome == "duplicate" }),
+        maxOf(totals?.rejected ?: 0, items.count { it.outcome == "rejected" })
+    )
+}
 
 private fun IngestApi.item(obj: JsonObject): ReportItem {
     val name = listOf(obj.string("archive"), obj.string("fileName").ifBlank { obj.string("documentId") })
@@ -100,9 +112,11 @@ internal fun IngestApi.report(obj: JsonObject, client: Long): BatchReport {
         .mapNotNull { (key, value) ->
             if (value.isJsonPrimitive) value.asString.toIntOrNull()?.let { safe(key) to it } else null
         }.toMap()
+    fun total(key: String) = obj.string(key).toIntOrNull()?.coerceAtLeast(0) ?: 0
     return BatchReport(id, safe(obj.string("clientBatchId")), safe(obj.string("status")),
         obj.string("finished") == "true", obj.string("fileCount").toIntOrNull() ?: rows.count(),
-        rows.map { item(it.asJsonObject) }, summary, safe(obj.string("createdAt")))
+        rows.map { item(it.asJsonObject) }, summary, safe(obj.string("createdAt")),
+        BatchOutcomes(total("created"), total("duplicates"), total("rejected")))
 }
 
 internal fun IngestApi.upload(batch: PendingBatch, dir: File): BatchReport {
@@ -126,14 +140,24 @@ internal fun IngestApi.status(client: Long, id: String): BatchReport {
 }
 
 internal fun BatchReport.stateLabel(): Int {
+    val results = outcomes
     val states = items.flatMap { listOf(it.state) + it.parts.map(ReportItem::state) } +
         summary.filterValues { it > 0 }.keys + status
     return when {
-        "error" in states || "failed" in states || "rejected" in states || items.any { it.outcome == "rejected" } -> R.string.api_failed
+        "error" in states || "failed" in states || "rejected" in states || results.rejected > 0 -> R.string.api_failed
+        results.created == 0 && results.duplicates >= maxOf(1, count, items.size) -> R.string.api_duplicate
         "review" in states -> R.string.api_review
         finished || "done" == status -> R.string.api_done
         "extracting" in states || "processing" in states -> R.string.api_processing
         "pending" in states || "queued" in states -> R.string.api_queued
         else -> R.string.api_sent
     }
+}
+
+// History can contain just "finished" and processing counters, without the intake result.
+internal fun BatchReport.forHistory(latest: BatchReport?): BatchReport {
+    if (latest == null) return this
+    val processing = if (finished || latest.stateLabel() == R.string.api_sent) this else latest
+    val intake = latest.outcomes.takeUnless { it.empty } ?: outcomes
+    return processing.copy(totals = intake, count = maxOf(count, latest.count))
 }

@@ -80,8 +80,11 @@ internal fun ColumnScope.UploadQueue(server: ServerModel) {
                 item {
                     Text(local?.client?.name ?: client?.name.orEmpty(), fontWeight = FontWeight.Bold)
                     Text(current.id, color = Muted)
-                    Text(stringResource(current.stateLabel()), color = Pine, fontWeight = FontWeight.Bold)
-                    current.summary.forEach { (state, count) ->
+                    val state = current.stateLabel()
+                    val title = if (state == R.string.api_duplicate) R.string.api_no_new_documents else state
+                    Text(stringResource(title), color = Pine, fontWeight = FontWeight.Bold)
+                    OutcomeCounts(current.outcomes)
+                    current.summary.filterValues { it > 0 }.forEach { (state, count) ->
                         Text(stateText(state) + " · " + count)
                     }
                 }
@@ -104,13 +107,13 @@ internal fun ColumnScope.UploadQueue(server: ServerModel) {
                     val report = batch.result
                     val latest = remote.find { it.id == report?.id }
                     BatchCard(batch.client.name, uploadTime.format(Instant.ofEpochMilli(batch.time)),
-                        batch, report, latest ?: report, server) {
+                        batch, report?.forHistory(latest), server) {
                         selected = report
                     }
                 }
                 items(remote.filterNot { it.id in known }, key = { "remote-${it.id}" }) { row ->
                     val date = runCatching { uploadTime.format(Instant.parse(row.date)) }.getOrDefault(row.date)
-                    BatchCard(client?.name.orEmpty(), date, null, row, row, server) { selected = row }
+                    BatchCard(client?.name.orEmpty(), date, null, row, server) { selected = row }
                 }
             }
         }
@@ -119,23 +122,24 @@ internal fun ColumnScope.UploadQueue(server: ServerModel) {
 
 @Composable
 private fun BatchCard(name: String, date: String, batch: PendingBatch?, report: BatchReport?,
-                      latest: BatchReport?, server: ServerModel, open: () -> Unit) {
+                      server: ServerModel, open: () -> Unit) {
     Surface(onClick = open, enabled = report != null, color = Color.White, shape = RoundedCornerShape(18.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(name, fontWeight = FontWeight.Bold)
             Text(date.ifBlank { report?.id.orEmpty() }, color = Muted)
             val kind = batch?.let { stringResource(it.kind.label) + " · " }.orEmpty()
             Text(kind + stringResource(R.string.api_documents, batch?.files?.size ?: report?.count ?: 0))
+            val state = when {
+                batch?.stopped == true -> R.string.api_failed
+                report != null -> report.stateLabel()
+                else -> R.string.api_queued
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                val state = when {
-                    batch?.stopped == true -> R.string.api_failed
-                    report?.finished == true -> report.stateLabel()
-                    latest != null && latest.stateLabel() != R.string.api_sent -> latest.stateLabel()
-                    report != null -> report.stateLabel()
-                    else -> R.string.api_queued
-                }
                 Text(stringResource(state), Modifier.weight(1f), fontWeight = FontWeight.Bold, color = Pine)
                 if (report != null) Glyph(Symbol.Forward, color = Pine)
+            }
+            report?.outcomes?.let { counts ->
+                if (counts.duplicates > 0 && state != R.string.api_duplicate) OutcomeCounts(counts)
             }
             if (batch != null && batch.error.isNotBlank()) Text(batch.error, color = MaterialTheme.colorScheme.error)
             val selected = server.selected
@@ -146,6 +150,13 @@ private fun BatchCard(name: String, date: String, batch: PendingBatch?, report: 
             }
         }
     }
+}
+
+@Composable
+private fun OutcomeCounts(counts: BatchOutcomes) {
+    if (counts.created > 0) Text(stringResource(R.string.api_created) + " · " + counts.created)
+    if (counts.duplicates > 0) Text(stringResource(R.string.api_duplicate) + " · " + counts.duplicates)
+    if (counts.rejected > 0) Text(stringResource(R.string.api_rejected) + " · " + counts.rejected)
 }
 
 @Composable

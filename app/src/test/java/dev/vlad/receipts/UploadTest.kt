@@ -114,6 +114,39 @@ class UploadTest {
         assertEquals(serverId, api.upload(batch, dir).id)
     }
 
+    @Test fun finishedBatchOfDuplicatesDidNotCreateDocuments() {
+        val files = (1..4).joinToString(",") {
+            """{"fileName":"sample-$it.pdf","outcome":"duplicate","reason":"Existing document $it"}"""
+        }
+        server.enqueue(MockResponse().setBody("""{"batchId":"$serverId","finished":true,"fileCount":4,
+            "summary":{"pending":0,"extracting":0,"review":0,"done":0,"error":0,"deleted":0},
+            "items":[$files]}"""))
+        val report = api.status(client.id, serverId)
+        assertEquals(BatchOutcomes(0, 4, 0), report.outcomes)
+        assertEquals(R.string.api_duplicate, report.stateLabel())
+        assertEquals(R.string.api_duplicate, report.copy(finished = false).stateLabel())
+        val sparse = report.copy(items = emptyList())
+        assertEquals(R.string.api_duplicate, report.copy(finished = false).forHistory(sparse).stateLabel())
+        assertEquals("Existing document 1", report.items.first().reason)
+        val batch = create(4).single()
+        queue.replace(batch, listOf(batch.copy(result = report)))
+        assertEquals(R.string.api_duplicate, queue.all().single().result!!.stateLabel())
+    }
+
+    @Test fun historyDistinguishesDuplicatesFromMixedBatchesAndErrors() {
+        fun history(created: Int, duplicates: Int, rejected: Int): BatchReport {
+            server.enqueue(MockResponse().setBody("""[{"batchId":"$serverId","finished":true,
+                "fileCount":4,"created":$created,"duplicates":$duplicates,"rejected":$rejected}]"""))
+            return api.history(client.id).single()
+        }
+        val mixed = history(1, 3, 0)
+        assertEquals(BatchOutcomes(1, 3, 0), mixed.outcomes)
+        assertEquals(R.string.api_done, mixed.stateLabel())
+        assertEquals(R.string.api_failed, history(0, 3, 1).stateLabel())
+        assertEquals(R.string.api_duplicate, history(0, 4, 0).stateLabel())
+        assertEquals(R.string.api_done, history(0, 0, 0).stateLabel())
+    }
+
     @Test fun historyAndProcessing() {
         val batch = """{"batchId":"$serverId","clientId":12,"fileCount":2,"status":"complete",
             "summary":{"done":1,"extracting":1}}"""

@@ -258,8 +258,9 @@
     <string name="api_failed">Error</string>
     <string name="api_sent">Sent</string>
     <string name="api_queued">Queued</string>
-    <string name="api_created">Accepted</string>
+    <string name="api_created">Created</string>
     <string name="api_duplicate">Already received</string>
+    <string name="api_no_new_documents">No new documents were created for this client.</string>
     <string name="api_rejected">Rejected</string>
     <string name="api_retry_client">Retry for %1$s</string>
 
