@@ -83,7 +83,7 @@
     <string name="debug_clipped">Paper may touch the frame edge</string>
     <string name="debug_unchanged">Waiting for a different receipt</string>
     <string name="debug_ready">Checks passed</string>
-    <string name="debug_no_print">Waiting for distinct lines of text</string>
+    <string name="debug_no_print">Waiting for visible print</string>
     <string name="debug_no_paper">Looking for paper or print</string>
     <string name="debug_timeout">Focus timed out. Restarting checks.</string>
     <string name="debug_sampling">Waiting for stable brightness</string>

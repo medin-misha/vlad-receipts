@@ -262,8 +262,27 @@ class AutoPhotoTest {
         assertEquals(ReceiptDetector.Paper(45, 75, 316, 406), detector.find(frame, w, h))
     }
 
-    @Test fun compactPaperStillNeedsUncutEdgesAndRepeatedInk() {
-        for (frame in listOf(ticket(96, 80, rows = 0), ticket(96, 80, rows = 2),
+    @Test fun visiblePrintCanTriggerWithoutCountingTextLines() {
+        for (rows in 1..2) for (height in listOf(80, 240)) {
+            val frame = ticket(96, height, rows = rows)
+            assertEquals(ReceiptDetector.Paper(110, 180, 206, 180 + height), detector.find(frame, w, h))
+            assertEquals(State.CAPTURE, capture(AutoShutter(), frame, 0))
+            val rotated = IntArray(frame.size) { frame[(h - 1 - it % h) * w + it / h] }
+            assertTrue(detector.observe(rotated, h, w).printed)
+        }
+    }
+
+    @Test fun onePrintedLineCanTriggerOnAPaleTableButIsolatedNoiseCannot() {
+        val frame = ticket(96, 80, rows = 1)
+        for (i in frame.indices) if (frame[i] == 55) frame[i] = 222
+        assertEquals(ReceiptDetector.Paper(0, 0, w, h), detector.observe(frame, w, h).box)
+        assertEquals(State.CAPTURE, capture(AutoShutter(), frame, 0))
+        for (i in frame.indices) if (i / w != 200) frame[i] = 222
+        assertFalse(detector.observe(frame, w, h).printed)
+    }
+
+    @Test fun compactPaperStillNeedsUncutEdgesAndVisibleInk() {
+        for (frame in listOf(ticket(96, 80, rows = 0),
             ticket(96, 80, left = 0), ticket(96, 80, ink = 212), ticket(39, 39))) {
             val gate = AutoShutter()
             for (t in 0L..1500L step 150) {

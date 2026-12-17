@@ -3,7 +3,7 @@ package dev.vlad.receipts
 import kotlin.math.max
 import kotlin.math.min
 
-/** A light paper region with multiple rows of dark strokes, in either sensor orientation. */
+/** Light paper with visible print, in either sensor orientation. */
 class ReceiptDetector(private val allowCurvedGrip: Boolean = false) {
     data class Paper(val left: Int, val top: Int, val right: Int, val bottom: Int) {
         val width get() = right - left
@@ -384,8 +384,8 @@ class ReceiptDetector(private val allowCurvedGrip: Boolean = false) {
         return 255
     }
 
-    // On a pale tabletop there may be no closed contour. Only trigger a photo
-    // for repeated lines of ink. ML Kit must confirm the receipt before saving.
+    // On a pale tabletop there may be no closed contour. Look for print across
+    // the frame and let ML Kit confirm the receipt before saving.
     private fun hasTextCandidate(gray: IntArray, w: Int, h: Int): Boolean {
         if (min(w, h) < 70) return false
         val paper = quantile(histogram, gray.size * 95 / 100)
@@ -401,52 +401,33 @@ class ReceiptDetector(private val allowCurvedGrip: Boolean = false) {
         val start = box.top * stride + box.left
         val length = if (vertical) box.height else box.width
         val width = if (vertical) box.width else box.height
-        // On a tilted receipt one horizontal scan can cross several text lines.
-        // Count runs within narrow columns too, where the gaps are still visible.
-        val bands = IntArray(4)
-        val lines = IntArray(4)
-        val inLine = BooleanArray(4)
-        val strokes = IntArray(4)
-        // The extra three-line path is only for a bounded, compact sheet.
-        // Avoid counting isolated noisy scanlines or one solid barcode as text.
-        var runs = 0
-        var firstRun = -1
-        var lastRun = -1
-        var runStart = -1
-        var previousInk = -3
-        for (line in length / 16 until length * 15 / 16) {
+        val required = max(if (width < 70) 2 else 3, width / 50)
+        val localRequired = max(3, width / 70)
+        // One text line is enough. Look for strokes with some thickness and
+        // at least one end across the other axis. Blurred parallel bands can
+        // otherwise look like sharp print when scanned sideways.
+        for (line in length / 16 until length * 15 / 16 - 1) {
             val row = start + line * along
-            strokes.fill(0)
+            var strokes = 0
             var localEdges = 0
+            var hasEnd = false
             for (p in width / 12 until width * 11 / 12) {
                 val i = row + p * across
                 val edge = gray[i - across] - gray[i]
-                if (edge >= 22 && gray[i] < paper - 32) {
-                    strokes[0]++
-                    strokes[1 + 3 * p / width]++
-                }
-                if (compact && edge >= 24) localEdges++
-            }
-            if (compact && localEdges >= max(3, width / 70)) {
-                if (line - previousInk >= 3) runStart = line
-                if (previousInk == runStart) {
-                    if (runs == 0) firstRun = runStart
-                    runs++
-                }
-                if (line > runStart) lastRun = line
-                previousInk = line
-            }
-            for (part in strokes.indices) {
-                val printed = strokes[part] >= max(if (width < 70) 2 else 3, width / if (part == 0) 50 else 120)
-                if (printed) {
-                    bands[part] = bands[part] or (1 shl (line * 6 / length))
-                    if (!inLine[part]) lines[part]++
-                }
-                inLine[part] = printed
+                if (edge < 22) continue
+                val next = i + along
+                val nextEdge = gray[next - across] - gray[next]
+                if (nextEdge < 22) continue
+                val dark = gray[i] < paper - 32 && gray[next] < paper - 32
+                val local = compact && edge >= 24 && nextEdge >= 24
+                if (!dark && !local) continue
+                if (dark) strokes++
+                if (local) localEdges++
+                if (gray[i - along] - gray[i] >= 22 || gray[next + along] - gray[next] >= 22)
+                    hasEnd = true
+                if (hasEnd && (strokes >= required || localEdges >= localRequired)) return true
             }
         }
-        return runs >= 3 && lastRun - firstRun + 1 >= length / 6 ||
-            lines[0] >= 4 && bands[0].countOneBits() >= 3 ||
-            (1..3).count { lines[it] >= 4 && bands[it].countOneBits() >= 3 } >= 2
+        return false
     }
 }
