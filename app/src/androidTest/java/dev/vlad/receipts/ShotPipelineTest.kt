@@ -21,55 +21,37 @@ class ShotPipelineTest {
     private fun frame(id: Int) = ByteBuffer.wrap(byteArrayOf(id.toByte()))
 
     private fun CoroutineScope.fakePipeline(decode: (ByteBuffer) -> Scan) =
-        ShotPipeline(this) { ShotCandidate(decode(it)) }
+        ShotPipeline(this, fullDecode = decode)
 
-    @Test fun clearTextNeedsOnlyOneJpeg() = runBlocking {
-        val first = scan(70.0)
-        val pipeline = fakePipeline { first }
-        val retry = CompletableDeferred<Boolean>()
-        pipeline.assessFirst(frame(1)) { retry.complete(it.retry) }
-        assertFalse(withTimeout(5000) { retry.await() })
-        assertSame(first, pipeline.finish())
-        first.release()
-    }
-
-    @Test fun unreliableFirstExposureRequestsAnotherAndKeepsTheBetterOne() = runBlocking {
-        for (first in listOf(scan(0.0), scan(80.0).copy(quality = Quality.BLURRY), null)) {
-            val second = scan(65.0)
-            val pipeline = fakePipeline { bytes ->
-                if (bytes.get().toInt() == 1) first ?: error("Bad JPEG") else second
-            }
-            val retry = CompletableDeferred<Boolean>()
-            pipeline.assessFirst(frame(1)) { retry.complete(it.retry) }
-            assertTrue(withTimeout(5000) { retry.await() })
-            pipeline.offer(frame(2))
-            assertSame(second, pipeline.finish())
-            if (first != null) assertTrue(first.image.isRecycled)
-            second.release()
+    @Test fun ordinaryReceiptNeverRequestsASecondShotBasedOnQualityAlone() = runBlocking {
+        for (first in listOf(scan(70.0), scan(0.0), scan(80.0).copy(quality = Quality.BLURRY))) {
+            val pipeline = fakePipeline { first }
+            val target = CompletableDeferred<FocusTarget?>()
+            pipeline.assessFirst(frame(1)) { target.complete(it) }
+            assertNull(withTimeout(5000) { target.await() })
+            assertSame(first, pipeline.finish())
+            first.release()
         }
     }
 
-    @Test fun weakBandsRequestTwoTargetsAndFailedDonorKeepsBestOriginal() = runBlocking {
-        val targets = listOf(FocusTarget(.3f, .8f), FocusTarget(.4f, .2f))
-        val scans = listOf(scan(50.0), scan(65.0), scan(55.0))
-        scans.first().refocus = targets
-        val pipeline = ShotPipeline(this, fullDecode = { throw IllegalStateException("Bad donor") }) {
-            ShotCandidate(scans[it.get(0).toInt()], source = it)
-        }
-        val plan = CompletableDeferred<ExposurePlan>()
-        pipeline.assessFirst(frame(0)) { plan.complete(it) }
-        assertEquals(ExposurePlan(true, targets), withTimeout(5000) { plan.await() })
+    @Test fun lateLongRollDetectionRequestsOneFocusPointAndKeepsBestOriginal() = runBlocking {
+        val target = FocusTarget(.3f, .8f)
+        val scans = listOf(scan(50.0), scan(65.0))
+        scans.first().refocus = target
+        val pipeline = fakePipeline { scans[it.get(0).toInt()] }
+        val point = CompletableDeferred<FocusTarget?>()
+        pipeline.assessFirst(frame(0)) { point.complete(it) }
+        assertEquals(target, withTimeout(5000) { point.await() })
         pipeline.offer(frame(1))
-        pipeline.offer(frame(2))
         val best = pipeline.finish()
         assertSame(scans[1], best)
         assertFalse(best.image.isRecycled)
-        assertTrue(scans[0].image.isRecycled && scans[2].image.isRecycled)
+        assertTrue(scans[0].image.isRecycled)
         best.release()
     }
 
     private fun plannedPair() = checkNotNull(FocusSweep.plan(IntArray(360 * 720), 360, 720,
-        ReceiptDetector.Paper(80, 60, 280, 660)))
+        ReceiptDetector.Paper(100, 60, 260, 660)))
 
     @Test fun bothHalvesDecodeOnceAndTheFirstStartsBeforeTheSecondShot() = runBlocking {
         val sweep = plannedPair()
@@ -82,7 +64,7 @@ class ShotPipelineTest {
             decoded.add(index)
             started.complete(Unit)
             shots[index]
-        }) { error("Unexpected preview decode") }
+        })
         pipeline.offer(frame(0))
         withTimeout(5000) { started.await() }
         pipeline.offer(frame(1))
@@ -102,7 +84,7 @@ class ShotPipelineTest {
                 if (index == bad) error("Damaged JPEG")
                 if (bad == 3 && index == 1) throw OutOfMemoryError("Second bitmap")
                 good
-            }) { error("Unexpected preview decode") }
+            })
             pipeline.offer(frame(0))
             if (bad != 2) pipeline.offer(frame(1))
             assertSame(good, pipeline.finish())
@@ -169,22 +151,20 @@ class ShotPipelineTest {
         return out.toByteArray()
     }
 
-    @Test fun onlyTheWinningLargeJpegIsFullyDecodedAndRetainedForOcr() = runBlocking {
+    @Test fun ordinaryLargeJpegIsDecodedOnceAndRetainedForOcr() = runBlocking {
         assertTrue(OpenCvRuntime.available)
         val width = 1080
         val height = 1920
         org.junit.Assume.assumeTrue(captureSide(width, height, Runtime.getRuntime().maxMemory()) > TEXT_SIZE)
-        val blank = ByteBuffer.wrap(jpeg(null, width, height))
         val printed = ByteBuffer.wrap(jpeg(Color.BLACK, width, height))
         val decoded = mutableListOf<ByteBuffer>()
         val pipeline = ShotPipeline(this, fullDecode = { jpeg ->
             decoded.add(jpeg)
             Scan.decode(ImageDecoder.createSource(jpeg), true, true, retainAnalysis = true)
         })
-        val retry = CompletableDeferred<Boolean>()
-        pipeline.assessFirst(blank) { retry.complete(it.retry) }
-        assertTrue(withTimeout(5000) { retry.await() })
-        pipeline.offer(printed)
+        val target = CompletableDeferred<FocusTarget?>()
+        pipeline.assessFirst(printed) { target.complete(it) }
+        assertNull(withTimeout(5000) { target.await() })
         val actual = pipeline.finish()
         try {
             assertSame(printed, decoded.single())
@@ -201,21 +181,18 @@ class ShotPipelineTest {
         }
     }
 
-    @Test fun failedFullDecodeNeverPublishesTheReducedCopy() = runBlocking {
-        val reduced = scan(75.0)
-        val pipeline = ShotPipeline(this, fullDecode = { error("Full decode failed") }) {
-            ShotCandidate(reduced, it)
-        }
-        pipeline.offer(frame(1))
-        val failure = runCatching { pipeline.finish() }.exceptionOrNull()
-        assertTrue(failure is IllegalStateException)
-        assertTrue(reduced.image.isRecycled)
+    @Test fun failedDecodeClosesTheAttemptWithoutASecondExposure() = runBlocking {
+        val pipeline = fakePipeline { error("Damaged JPEG") }
+        val target = CompletableDeferred<FocusTarget?>()
+        pipeline.assessFirst(frame(1)) { target.complete(it) }
+        assertNull(withTimeout(5000) { target.await() })
+        assertTrue(runCatching { pipeline.finish() }.exceptionOrNull() is IllegalStateException)
     }
 
     @Test fun realJpegsMatchTheSequentialDecoderPixelForPixel() = runBlocking {
         val pair = listOf(jpeg(Color.GRAY), jpeg(Color.BLACK))
         val reference = bestShot(pair) { Scan.decode(ImageDecoder.createSource(ByteBuffer.wrap(it)), true, true) }
-        val pipeline = ShotPipeline(this, fullDecode = { error("Unnecessary second decode") })
+        val pipeline = ShotPipeline(this)
         for (jpeg in pair) {
             // The camera's completed stream can have spare capacity after the last byte.
             pipeline.offer(ByteBuffer.wrap(jpeg.copyOf(jpeg.size + 500), 0, jpeg.size).slice())

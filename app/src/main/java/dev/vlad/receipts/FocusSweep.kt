@@ -4,8 +4,12 @@ import dev.vlad.receipts.ReceiptDetector.Paper
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/** A close-up of a normal receipt still needs just one shot. Measure the paper
+ * itself, independent of the sensor orientation and the chosen zoom. */
 internal fun Paper.isLongRoll(w: Int, h: Int) =
-    left > 0 && top > 0 && right < w && bottom < h && !centerFocus(w, h)
+    left > 0 && top > 0 && right < w && bottom < h &&
+        (width * 2 > w || height * 2 > h) &&
+        maxOf(width, height) >= 3.5 * minOf(width, height)
 
 /** Meter only on repeated ink with contrast along both axes. Ignore the
  * outside of a coarse mask where a table edge could supply that contrast. */

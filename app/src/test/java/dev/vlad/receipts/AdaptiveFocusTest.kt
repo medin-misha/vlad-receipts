@@ -16,26 +16,23 @@ class AdaptiveFocusTest {
         band(.5f, 58.0)
         focus.add(.25f, .8f, 0.0, false)
         focus.add(.75f, .8f, 20.0, true)
-        assertTrue(focus.targets().isEmpty())
+        assertNull(focus.target())
     }
 
     @Test fun bottomFocusUsesFullFrameCoordinates() {
         band(.2f, 60.0)
         band(.5f, 58.0)
         band(.8f, 32.0)
-        val point = focus.targets().single()
+        val point = checkNotNull(focus.target())
         assertEquals(.25f, point.x, .001f)
         assertEquals(.8f, point.y, .001f)
     }
 
-    @Test fun atMostTwoExtraPhotosStartingAtTheWeakestText() {
+    @Test fun longRollDetectedOnTheFirstPhotoCanRequestOnlyTheWeakestTarget() {
         band(.2f, 31.0, true)
         band(.5f, 22.0, true)
         band(.8f, 26.0, true)
-        val targets = focus.targets()
-        assertEquals(2, targets.size)
-        assertEquals(.5f, targets[0].y, .001f)
-        assertEquals(.8f, targets[1].y, .001f)
+        assertEquals(.5f, checkNotNull(focus.target()).y, .001f)
     }
 
     @Test fun bothSeamsRequireWhitespaceNearTheirOwnBoundary() {

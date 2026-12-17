@@ -93,8 +93,10 @@ internal fun automaticScan(
     val base = Sharpness.check(gray, w, h)
     val sheet = seen?.box
     val roll = sweep?.imagePaper(w, h) ?: seen?.focusArea ?: sheet?.takeIf { seen.printed && it.isLongRoll(w, h) }
-    val focus = if (roll != null && image.height >= image.width && image.height >= 720) AdaptiveFocus() else null
-    if (base != Quality.CLEAR && !(base == Quality.BLURRY && focus != null)) return Scan(image, base, true)
+    // Only a long roll first identified on the JPEG can request a second shot.
+    val focus = if (sweep == null && roll != null && image.height >= image.width && image.height >= 720)
+        AdaptiveFocus() else null
+    if (base != Quality.CLEAR && !(base == Quality.BLURRY && roll != null)) return Scan(image, base, true)
     if (localGlare(gray, w, h)) return Scan(image, Quality.BRIGHT, true)
     val quality = if (base == Quality.CLEAR && roll != null && blurryRollEnd(gray, w, h, roll))
         Quality.BLURRY else base
@@ -103,7 +105,7 @@ internal fun automaticScan(
     return try {
         val zones = zoneQuality(text.gray(), focus)
         val scan = Scan(image, if (zones.blurry) Quality.BLURRY else quality, true, zones.score)
-        scan.refocus = focus?.targets().orEmpty()
+        scan.refocus = focus?.target()
         if (retainAnalysis && scan.quality == Quality.CLEAR) {
             scan.analysis = text
             retained = true

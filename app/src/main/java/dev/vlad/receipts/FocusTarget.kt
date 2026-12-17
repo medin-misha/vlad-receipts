@@ -8,7 +8,7 @@ import org.opencv.core.Mat
 import org.opencv.core.MatOfPoint
 import org.opencv.imgproc.Imgproc
 
-/** Keep the same policy for AF on the preview and extra exposures on the JPEG.
+/** Choosing a single AF point on print does not require a multi-shot sweep.
  * The whole-frame text fallback also represents a partial long receipt. */
 internal fun Paper.centerFocus(w: Int, h: Int): Boolean =
     width < w && height < h && (compact || width * 2 <= w && height * 2 <= h)

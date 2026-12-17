@@ -24,12 +24,12 @@ internal class AdaptiveFocus {
         }
     }
 
-    fun targets(): List<FocusTarget> {
+    fun target(): FocusTarget? {
         val printed = bands.filter { it.count >= 2 }
-        val best = printed.maxOfOrNull { it.sum / it.count } ?: return emptyList()
+        val best = printed.maxOfOrNull { it.sum / it.count } ?: return null
         return printed.filter {
             it.soft >= 2 && it.soft * 4 >= it.count ||
                 it.sum / it.count < minOf(40.0, best * .72)
-        }.sortedBy { it.sum / it.count }.take(2).map { it.target }
+        }.minByOrNull { it.sum / it.count }?.target
     }
 }

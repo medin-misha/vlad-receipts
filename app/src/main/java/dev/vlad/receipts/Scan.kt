@@ -11,7 +11,7 @@ import kotlin.math.roundToInt
 
 data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean, val score: Double = 0.0) {
     // Only the live burst retains an OCR sample. Copies for the editor never inherit it.
-    internal var refocus: List<FocusTarget> = emptyList()
+    internal var refocus: FocusTarget? = null
     internal var analysis: TextSample? = null
     internal var outline: CaptureOutline? = null
     internal var recognizedArea: ReceiptDetector.Paper? = null
@@ -39,8 +39,7 @@ data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean
 
     companion object {
         internal fun bitmap(
-            source: ImageDecoder.Source, maxSide: Int = 2560, native: Boolean = false,
-            limitSide: (Int) -> Int = { it }
+            source: ImageDecoder.Source, maxSide: Int = 2560, native: Boolean = false
         ): Bitmap =
             ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
@@ -48,7 +47,7 @@ data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean
                 val longer = max(size.width, size.height)
                 val limit = if (native) captureSide(size.width, size.height, Runtime.getRuntime().maxMemory())
                     else minOf(maxSide, longer)
-                val scale = limitSide(limit).toFloat() / longer
+                val scale = limit.toFloat() / longer
                 if (scale < 1) decoder.setTargetSize(
                     (size.width * scale).roundToInt().coerceAtLeast(1),
                     (size.height * scale).roundToInt().coerceAtLeast(1)

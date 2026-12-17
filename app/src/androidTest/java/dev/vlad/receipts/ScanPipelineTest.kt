@@ -157,8 +157,8 @@ class ScanPipelineTest {
 
     @Test fun twoFocusAreasFollowTheReceiptThroughRotationAndRejectChangedPrint() {
         assertTrue(OpenCvRuntime.available)
-        val page = roll(1600)
-        val blurred = createBitmap(480, 1600)
+        val page = roll(1760)
+        val blurred = createBitmap(480, 1760)
         val mat = Mat()
         try {
             Utils.bitmapToMat(page, mat)
@@ -167,19 +167,19 @@ class ScanPipelineTest {
         } finally {
             mat.release()
         }
-        val box = ReceiptDetector.Paper(100, 120, 580, 1720)
-        val sweep = checkNotNull(FocusSweep.plan(IntArray(800 * 1920), 800, 1920, box))
+        val box = ReceiptDetector.Paper(100, 120, 580, 1880)
+        val sweep = checkNotNull(FocusSweep.plan(IntArray(800 * 2000), 800, 2000, box))
         assertEquals(2, sweep.targets.size)
         for (rotation in listOf(0, 90)) {
             val plan = sweep.rotated(rotation)
             fun plane(index: Int): Bitmap {
-                val photo = createBitmap(800, 1920)
+                val photo = createBitmap(800, 2000)
                 Canvas(photo).apply {
                     drawColor(Color.DKGRAY)
                     translate(100f, 120f)
                     drawBitmap(blurred, 0f, 0f, null)
-                    val area = if (index < 0) android.graphics.Rect(0, 0, 480, 1600)
-                        else android.graphics.Rect(0, index * 800 + 4, 480, minOf(1600, (index + 1) * 800 + 4))
+                    val area = if (index < 0) android.graphics.Rect(0, 0, 480, 1760)
+                        else android.graphics.Rect(0, index * 880 + 4, 480, minOf(1760, (index + 1) * 880 + 4))
                     drawBitmap(page, area, area, null)
                     if (index == -2) drawText("9", 310f, 1440f, ink)
                 }

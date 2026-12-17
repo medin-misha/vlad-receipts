@@ -39,41 +39,21 @@ internal fun takeAutoBurst(
     timing: CaptureClock,
     done: () -> Unit
 ) {
-    fun retry() {
-        captureFrame(camera, executor, active, timing) { frame ->
-            if (frame != null) pipeline.offer(frame.jpeg())
-            done()
-        }
-    }
-
-    fun refocus(targets: List<FocusTarget>, index: Int) {
-        if (index == targets.size) return done()
-        val started = SystemClock.elapsedRealtime()
-        focusReceipt(camera, view, targets[index], hold = true, meterExposure = false) { result ->
-            if (!active()) return@focusReceipt
-            timing.refocused(started, SystemClock.elapsedRealtime())
-            if (result != FocusResult.SUCCESS) {
-                if (result == FocusResult.UNSUPPORTED) retry() else refocus(targets, index + 1)
-                return@focusReceipt
-            }
-            captureFrame(camera, executor, active, timing) { frame ->
-                if (frame != null) pipeline.offer(frame.jpeg())
-                refocus(targets, index + 1)
-            }
-        }
-    }
-
     captureFrame(camera, executor, active, timing) { frame ->
-        if (frame == null) retry()
-        else pipeline.assessFirst(frame.jpeg()) { plan ->
+        if (frame == null) return@captureFrame done()
+        pipeline.assessFirst(frame.jpeg()) { target ->
             if (!active()) return@assessFirst
-            when {
-                plan.targets.isNotEmpty() -> {
-                    resetLock()
-                    refocus(plan.targets, 0)
+            if (target == null) return@assessFirst done()
+            resetLock()
+            val started = SystemClock.elapsedRealtime()
+            focusReceipt(camera, view, target, hold = true, meterExposure = false) { result ->
+                if (!active()) return@focusReceipt
+                timing.refocused(started, SystemClock.elapsedRealtime())
+                if (result != FocusResult.SUCCESS) return@focusReceipt done()
+                captureFrame(camera, executor, active, timing) { second ->
+                    if (second != null) pipeline.offer(second.jpeg())
+                    done()
                 }
-                plan.retry -> retry()
-                else -> done()
             }
         }
     }
