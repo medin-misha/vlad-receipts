@@ -19,6 +19,45 @@ class CameraDetectorTest {
         }
     }
 
+    @Test fun stableContourSkipsInferenceButMotionLossAndFreshRunsDoNot() {
+        var calls = 0
+        val detector = CameraDetector { _, _, _ -> calls++; null }
+        val schedule = SegmentationCadence()
+        val sheet = IntArray(w * h) {
+            val x = it % w
+            val y = it / w
+            when {
+                x !in 130..520 || y !in 80..880 -> 50
+                x in 150..480 && x % 9 < 3 && y % 22 < 9 -> 35
+                else -> 220
+            }
+        }
+        for (t in 0L..540L step 60) {
+            assertTrue(detector.observe(sheet, w, h, schedule, t).printed)
+        }
+        assertEquals(2, calls)
+        val different = sheet.clone()
+        different.fill(140, 400 * w, 520 * w)
+        detector.observe(different, w, h, schedule, 600)
+        assertEquals(3, calls)
+        val blank = IntArray(w * h) { 50 }
+        detector.observe(blank, w, h, schedule, 660)
+        detector.observe(blank, w, h, schedule, 720)
+        assertEquals(4, calls)
+        detector.observe(sheet, w, h, schedule, 780)
+        detector.observe(sheet, w, h, SegmentationCadence(), 840)
+        detector.observe(sheet, w, h) // JPEG
+        assertEquals(7, calls)
+    }
+
+    @Test fun tinyReceiptStillUsesTheModelOnEachFrame() {
+        var calls = 0
+        val detector = CameraDetector { _, _, _ -> calls++; slip }
+        val schedule = SegmentationCadence()
+        for (t in 0L..180L step 60) assertEquals(slip, detector.observe(photo(40), w, h, schedule, t).box)
+        assertEquals(4, calls)
+    }
+
     @Test fun smallMaskRefinesToOriginalPixelsEvenBelowOnePercent() {
         val gray = photo(40)
         assertFalse(ReceiptDetector().observe(gray, w, h).printed)

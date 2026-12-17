@@ -3,6 +3,48 @@ package dev.vlad.receipts
 import dev.vlad.receipts.ReceiptDetector.Observation
 import dev.vlad.receipts.ReceiptDetector.Paper
 
+/** Preview only. A mask that actually refined the contour must be recomputed.
+ * Never reuse predicted geometry across frames or pause full-resolution clipping checks. */
+internal class SegmentationCadence {
+    private var last = -1L
+    private var lastBox: Paper? = null
+    private var width = 0
+    private var height = 0
+    private val scene = IntArray(24 * 24)
+
+    fun reset() { last = -1L }
+
+    fun needsModel(gray: IntArray, w: Int, h: Int, seen: Observation, now: Long): Boolean {
+        val box = seen.qualityArea(w, h)
+        val empty = !seen.visible && !seen.printed && seen.box == null
+        if (box == null && !empty || seen.clipped || minOf(w, h) < 70) {
+            reset()
+            return true
+        }
+        var fresh = last < 0 || now - last !in 0L until 260L || width != w || height != h || box != lastBox
+        // Cheap scene-change probe even for two sheets with identical outlines.
+        if (!fresh) {
+            var changed = 0
+            for (i in scene.indices) {
+                val p = ((2 * (i / 24) + 1) * h / 48) * w + (2 * (i % 24) + 1) * w / 48
+                if (kotlin.math.abs(gray[p] - scene[i]) > 32 && ++changed >= 4) {
+                    fresh = true
+                    break
+                }
+            }
+        }
+        if (!fresh) return false
+        last = now
+        lastBox = box
+        width = w
+        height = h
+        for (i in scene.indices) {
+            scene[i] = gray[((2 * (i / 24) + 1) * h / 48) * w + (2 * (i % 24) + 1) * w / 48]
+        }
+        return true
+    }
+}
+
 /** Only a high-resolution contour with print can promote a model hint to a capture. */
 internal class CameraDetector(
     private val segment: (IntArray, Int, Int) -> Paper? = ReceiptSegmentation::find
@@ -16,11 +58,20 @@ internal class CameraDetector(
 
     fun section(gray: IntArray, w: Int, h: Int) = frame.section(gray, w, h)
 
-    fun observe(gray: IntArray, w: Int, h: Int): Observation {
+    fun observe(
+        gray: IntArray, w: Int, h: Int, cadence: SegmentationCadence? = null, now: Long = 0
+    ): Observation {
         zoomHint = null
         val seen = frame.observe(gray, w, h)
-        val box = seen.box
+        if (cadence != null && !cadence.needsModel(gray, w, h, seen, now)) return seen
         if (seen.clipped) return seen
+        val result = refineObservation(gray, w, h, seen)
+        if (result !== seen) cadence?.reset()
+        return result
+    }
+
+    private fun refineObservation(gray: IntArray, w: Int, h: Int, seen: Observation): Observation {
+        val box = seen.box
         val hint = segment(gray, w, h) ?: return seen
         val bounded = box?.takeIf { it.width < w && it.height < h }
         if (seen.printed && bounded != null) {

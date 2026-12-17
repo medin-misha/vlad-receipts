@@ -53,6 +53,7 @@ internal class AnalysisRun(
     val shutter = AutoShutter(previous, avoid, fixedLight)
     val timing = CaptureClock()
     val cadence = AnalyzerCadence(lastSaveMs)
+    val segmentation = SegmentationCadence()
     var lastState: AutoShutter.State? = null
     var lastFocus: FocusRequest? = null
     var paper = false
@@ -82,7 +83,7 @@ internal class ReceiptAnalyzer(private val lens: LensMonitor) : ImageAnalysis.An
             val y = image.planes[0]
             readLuma(y.buffer, y.rowStride, y.pixelStride, crop.left, crop.top, step, w, h, gray)
             val detected = if (current.sections) detector.section(gray, w, h)
-                else detector.observe(gray, w, h)
+                else detector.observe(gray, w, h, current.segmentation, now)
             if (current !== run) return
             val ratio = current.zoom?.update(detected, gray, w, h, now) {
                 detector.zoomHint ?: probe.find(gray, w, h, detected.box)
