@@ -12,8 +12,8 @@ android {
         applicationId = "dev.vlad.receipts"
         minSdk = 29
         targetSdk = 35
-        versionCode = 16
-        versionName = "0.15.0"
+        versionCode = 17
+        versionName = "0.16.0"
         if (providers.gradleProperty("arm64Only").orNull == "true") {
             ndk.abiFilters += "arm64-v8a"
         }
@@ -32,6 +32,7 @@ android {
 kotlin { jvmToolchain(17) }
 
 dependencies {
+    implementation("com.google.code.gson:gson:2.11.0")
     implementation(platform("androidx.compose:compose-bom:2025.04.01"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.10.1")
