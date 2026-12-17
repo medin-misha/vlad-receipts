@@ -24,11 +24,14 @@ internal data class FocusTarget(val x: Float, val y: Float) {
     }
 
     companion object {
-        fun locate(gray: IntArray, w: Int, h: Int, box: Paper, avoid: FocusTarget? = null): FocusTarget {
+        fun locate(
+            gray: IntArray, w: Int, h: Int, box: Paper,
+            avoid: FocusTarget? = null, preferCenter: Boolean = box.centerFocus(w, h)
+        ): FocusTarget {
             val center = FocusTarget((box.left + box.right) / (2f * w), (box.top + box.bottom) / (2f * h))
             val short = minOf(box.width, box.height)
             // Only move to a high-contrast stroke if metering at the center failed.
-            if (short < 8 || avoid == null && box.centerFocus(w, h)) return center
+            if (short < 8 || avoid == null && preferCenter) return center
             val dx = maxOf(1, box.width / 12)
             val dy = maxOf(1, box.height / 12)
             val area = Paper(box.left + dx, box.top + dy, box.right - dx, box.bottom - dy)

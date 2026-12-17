@@ -20,7 +20,7 @@
     <string name="scan_receipt">Scan receipt</string>
     <string name="how_to_scan">How to scan a receipt</string>
     <string name="app_version">Version %1$s</string>
-    <string name="scan_guide">Lay the receipt flat on a darker surface. Leave a small border around the paper. For a small receipt, hold it near the center so the camera can zoom in automatically.\n\nAuto capture turns on the flashlight when available. Tap the lightning bolt to turn it off if you see glare. The camera focuses on the print and takes a second photo only if needed. It checks prices on your device before saving the clearest photo as a JPEG. Keep the paper still until you see “Receipt saved”.\n\nIn manual mode, tap the shutter and check the date and total before saving.\n\nTap the check mark at the top left to finish a batch. Manage receipts in Batches. Find photos in Downloads/Receipts.</string>
+    <string name="scan_guide">Lay the receipt flat on a darker surface. Leave a small border around the paper. For a small receipt, hold it near the center so the camera can zoom in automatically.\n\nAuto capture turns on the flashlight when available. Tap the lightning bolt to turn it off if you see glare. For a long receipt, the camera focuses on 3 or 4 areas in turn. Keep the whole receipt in view. It checks prices on your device before saving the clearest photo as a JPEG. Keep the paper still until you see “Receipt saved”.\n\nIn manual mode, tap the shutter and check the date and total before saving.\n\nTap the check mark at the top left to finish a batch. Manage receipts in Batches. Find photos in Downloads/Receipts.</string>
     <string name="got_it">Got it</string>
     <string name="empty_receipts">No receipts yet</string>
     <string name="empty_receipts_hint">Take a photo or choose one from your gallery. The app checks the image quality and saves a JPEG on your device.</string>
@@ -125,6 +125,7 @@
     <string name="settings">Settings</string>
     <string name="camera_timeout">The camera did not respond. Reposition your phone and try again.</string>
     <string name="auto_unavailable">Auto capture is unavailable. Tap the shutter to take a photo.</string>
+    <string name="focus_area">Hold steady · Area %1$d of %2$d</string>
     <string name="capturing">Taking photo…</string>
     <string name="replace_hint">The original file stays until you confirm the replacement.</string>
     <string name="frame_receipt">Fit the entire receipt in the frame</string>

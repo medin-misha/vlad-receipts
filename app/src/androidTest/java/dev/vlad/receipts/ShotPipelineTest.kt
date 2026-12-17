@@ -68,6 +68,23 @@ class ShotPipelineTest {
         best.release()
     }
 
+    @Test fun allFourPlannedFramesCompeteEvenWhenTheFirstOneIsClear() = runBlocking {
+        val sweep = checkNotNull(FocusSweep.plan(IntArray(360 * 720), 360, 720,
+            ReceiptDetector.Paper(80, 60, 280, 660)))
+        val shots = List(4) { scan(60.0 + it) }
+        val donors = mutableListOf<Int>()
+        val pipeline = ShotPipeline(this, sweep, fullDecode = {
+            donors.add(it.get(0).toInt())
+            error("Bad donor")
+        }) { ShotCandidate(shots[it.get(0).toInt()], source = it) }
+        for (i in shots.indices) pipeline.offer(frame(i))
+        val selected = pipeline.finish()
+        assertSame(shots.last(), selected)
+        assertEquals(listOf(0, 1, 2), donors)
+        assertTrue(shots.dropLast(1).all { it.image.isRecycled })
+        selected.release()
+    }
+
     @Test fun cancellationDuringAssessmentDiscardsTheDecisionAndTheBitmap() = runBlocking {
         val first = scan(0.0)
         val decoding = CompletableDeferred<Unit>()

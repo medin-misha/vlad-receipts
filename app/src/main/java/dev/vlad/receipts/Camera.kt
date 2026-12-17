@@ -63,11 +63,21 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.util.concurrent.Executors
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-private class PendingShot(val automatic: Boolean, val pipeline: ShotPipeline?)
+private class PendingShot(val automatic: Boolean, val pipeline: ShotPipeline?, val areas: Int) {
+    var area by mutableIntStateOf(1)
+    var sweep: Job? = null
+
+    fun cancel() {
+        sweep?.cancel()
+        pipeline?.cancel()
+    }
+}
 
 @Composable
 fun CameraScreen(model: ReceiptsModel, choosePhoto: () -> Unit) {
@@ -214,7 +224,10 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
     val blocked = busy || lightChange || modes || discarding
     val canShoot = ready && !blocked
     // Auto capture owns the focus sequence, including any targeted exposures.
-    SideEffect { camera.isTapToFocusEnabled = !auto && !blocked }
+    SideEffect {
+        camera.isTapToFocusEnabled = !auto && !blocked
+        camera.isPinchToZoomEnabled = pending == null
+    }
     LifecycleResumeEffect(Unit) {
         if (camera.zoomState.value?.zoomRatio == 1f) zoomRatio = 1f
         resumed = true
@@ -223,7 +236,7 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
             switching = null
             zoomTarget = null
             zoomBlur.reset()
-            pending?.pipeline?.cancel()
+            pending?.cancel()
             pending = null
             tripod.reset()
             camera.cameraControl?.cancelFocusAndMetering()
@@ -265,7 +278,7 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
         }, context.mainExecutor)
         onDispose {
             attached = false
-            pending?.pipeline?.cancel()
+            pending?.cancel()
             camera.clearImageAnalysisAnalyzer()
             camera.torchState.removeObserver(torchObserver)
             camera.zoomState.removeObserver(zoomObserver)
@@ -276,9 +289,9 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
 
     LaunchedEffect(pending) {
         val shot = pending ?: return@LaunchedEffect
-        delay(if (shot.automatic || stack) 16_000 else 10_000)
+        delay(if (shot.areas > 1) 24_000 else if (shot.automatic || stack) 16_000 else 10_000)
         if (pending === shot) {
-            shot.pipeline?.cancel()
+            shot.cancel()
             pending = null
             tripod.reset()
             camera.cameraControl?.cancelFocusAndMetering()
@@ -286,7 +299,10 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
         }
     }
 
-    fun shoot(preview: PreviewSample? = null, timing: CaptureClock? = null, held: Boolean = false) {
+    fun shoot(
+        preview: PreviewSample? = null, timing: CaptureClock? = null,
+        held: Boolean = false, planned: FocusSweep? = null
+    ) {
         val automatic = preview != null
         if (!attached || !ready || pending != null || model.busy != null ||
             model.screen != Screen.Camera || switching != null || torch.needsChange(flashAvailable, light) ||
@@ -294,8 +310,14 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
             !owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         if (automatic && ((!sections && !model.autoPhoto) || model.signal == CameraSignal.FAILURE)) return
         model.endConfirmation()
-        val pipeline = if (automatic && mode == CaptureMode.NORMAL) model.startAutoBurst() else null
-        val shot = PendingShot(automatic, pipeline)
+        val sweep = when {
+            mode != CaptureMode.NORMAL || !OpenCvRuntime.available -> null
+            automatic -> planned
+            else -> analyzer.run?.manualSweep(SystemClock.elapsedRealtime())
+        }
+        val pipeline = if (mode == CaptureMode.NORMAL && (automatic || sweep != null))
+            model.startBurst(sweep) else null
+        val shot = PendingShot(automatic, pipeline, sweep?.targets?.size ?: 1)
         pending = shot
         val active = { attached && pending === shot && resumed && model.screen == Screen.Camera && model.mode == mode }
         val done: (List<ByteArray>) -> Unit = { frames ->
@@ -305,6 +327,18 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
             else model.capture(frames, preview)
         }
         when {
+            pipeline != null && sweep != null -> {
+                tripod.reset()
+                timing?.requested(SystemClock.elapsedRealtime(), held, fixedLight.locked)
+                shot.sweep = scope.launch {
+                    takeFocusSweep(camera, view, sweep, automatic, active, pipeline, timing) { shot.area = it }
+                    if (active()) {
+                        camera.cameraControl?.cancelFocusAndMetering()
+                        pending = null
+                        model.capture(emptyList(), preview, pipeline, timing)
+                    }
+                }
+            }
             pipeline != null -> {
                 val clock = checkNotNull(timing)
                 clock.requested(SystemClock.elapsedRealtime(), held, fixedLight.locked)
@@ -488,7 +522,7 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
                             if (request.pass == FocusPass.CONTINUOUS) {
                                 tripod.reset()
                                 camera.cameraControl?.cancelFocusAndMetering()
-                            } else if (!sections && request.pass == FocusPass.TEXT &&
+                            } else if (!sections && request.sweep == null && request.pass == FocusPass.TEXT &&
                                 tripod.reuse(request.frame, rotation, SystemClock.elapsedRealtime(),
                                     reading.focused, reading.moving, reading.distance)) {
                                 request.reused = true
@@ -498,7 +532,7 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
                                 request.dispatched = SystemClock.elapsedRealtime()
                                 focusReceipt(camera, view, target,
                                     hold = !sections && request.pass != FocusPass.SEARCH,
-                                    meterExposure = !fixedLight.locked) { result ->
+                                    meterExposure = !fixedLight.locked, meterSize = request.sweep?.meterSize) { result ->
                                     if (active && outstanding === request) {
                                         request.result = result
                                         if (BuildConfig.DEBUG || session != null) {
@@ -513,11 +547,11 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
                         if (update == AutoShutter.State.REMOVED) model.receiptRemoved()
                         if (update == AutoShutter.State.CAPTURE && sample != null && request != null) {
                             lastShotTarget = request.target
-                            if (!sections && !request.reused && (request.result == FocusResult.SUCCESS ||
+                            if (!sections && request.sweep == null && !request.reused && (request.result == FocusResult.SUCCESS ||
                                     request.metadataConfirmed)) {
                                 tripod.remember(request.measured, rotation, request.started, reading.distance)
                             }
-                            shoot(sample, clock, request.reused)
+                            shoot(sample, clock, request.reused, request.sweep?.rotated(rotation))
                         }
                     }
                 }
@@ -530,7 +564,9 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
             outline.value = null
         }
     }
+    val sweepShot = pending?.takeIf { it.areas > 1 }
     val hint = when {
+        sweepShot != null -> stringResource(R.string.focus_area, sweepShot.area, sweepShot.areas)
         zoomTarget != null -> stringResource(R.string.adjusting_zoom)
         switching != null || lightChange -> stringResource(R.string.adjusting_exposure)
         busy -> model.busy ?: stringResource(R.string.capturing)

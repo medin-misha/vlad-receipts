@@ -155,6 +155,62 @@ class ScanPipelineTest {
         for (bitmap in listOf(sharp, blurred, first, middle, last, moved, pair, result)) bitmap.recycle()
     }
 
+    @Test fun fourFocusAreasFollowTheReceiptThroughRotationAndRejectChangedPrint() {
+        assertTrue(OpenCvRuntime.available)
+        val page = roll(1600)
+        val blurred = createBitmap(480, 1600)
+        val mat = Mat()
+        try {
+            Utils.bitmapToMat(page, mat)
+            Imgproc.GaussianBlur(mat, mat, Size(7.0, 7.0), 1.0)
+            Utils.matToBitmap(mat, blurred)
+        } finally {
+            mat.release()
+        }
+        val box = ReceiptDetector.Paper(100, 120, 580, 1720)
+        val sweep = checkNotNull(FocusSweep.plan(IntArray(800 * 1920), 800, 1920, box))
+        assertEquals(4, sweep.targets.size)
+        for (rotation in listOf(0, 90)) {
+            val plan = sweep.rotated(rotation)
+            fun plane(index: Int): Bitmap {
+                val photo = createBitmap(800, 1920)
+                Canvas(photo).apply {
+                    drawColor(Color.DKGRAY)
+                    translate(100f, 120f)
+                    drawBitmap(blurred, 0f, 0f, null)
+                    val area = if (index < 0) android.graphics.Rect(0, 0, 480, 1600)
+                        else android.graphics.Rect(0, index * 400 + 4, 480, minOf(1600, (index + 1) * 400 + 4))
+                    drawBitmap(page, area, area, null)
+                    if (index == -2) drawText("9", 310f, 1440f, ink)
+                }
+                if (rotation == 0) return photo
+                val rotated = Bitmap.createBitmap(photo, 0, 0, photo.width, photo.height,
+                    android.graphics.Matrix().apply { setRotate(90f) }, false)
+                photo.recycle()
+                return rotated
+            }
+            var result = plane(1)
+            for (index in listOf(3, 0, 2)) {
+                val next = plane(index)
+                if (index == 3) {
+                    val changed = plane(-2)
+                    assertNull(sharperBands(result, changed, plan))
+                    changed.recycle()
+                }
+                val improved = checkNotNull(sharperBands(result, next, plan))
+                result.recycle()
+                next.recycle()
+                result = improved
+            }
+            val sharp = plane(-1)
+            assertTrue(result.sameAs(sharp))
+            result.recycle()
+            sharp.recycle()
+        }
+        page.recycle()
+        blurred.recycle()
+    }
+
     @Test fun automaticScanKeepsFullFrameForLocalOcr() {
         assertTrue(OpenCvRuntime.available)
         val source = createBitmap(720, 1440)

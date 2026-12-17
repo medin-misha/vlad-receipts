@@ -40,8 +40,8 @@ class AdaptiveFocusTest {
 
     @Test fun bothSeamsRequireWhitespaceNearTheirOwnBoundary() {
         val gaps = { y: Int -> y in 410..420 || y in 780..790 }
-        assertEquals(413, focusGap(1200, 400, gaps))
-        assertEquals(788, focusGap(1200, 800, gaps))
+        assertEquals(413, focusGap(1200, 400, blank = gaps))
+        assertEquals(788, focusGap(1200, 800, blank = gaps))
         assertNull(focusGap(1200, 800) { it in 410..420 })
     }
 }

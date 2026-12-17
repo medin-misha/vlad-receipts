@@ -40,6 +40,14 @@ internal class AnalysisRun(
     val requestZoom: (Float) -> Unit,
     val report: (AutoShutter.State, PreviewSample?, FocusRequest?, Int, LensReading, CaptureClock) -> Unit
 ) {
+    @Volatile private var manual: Pair<Long, FocusSweep>? = null
+
+    fun manualSweep(now: Long) = manual?.takeIf { now - it.first in 0..400 }?.second
+
+    fun updateSweep(now: Long, sweep: FocusSweep?, rotation: Int) {
+        manual = sweep?.let { now to it.rotated(rotation) }
+    }
+
     var zoomRequested = false
     var trace = debug?.let { CameraTrace() }
     val shutter = AutoShutter(previous, avoid, fixedLight)
@@ -91,6 +99,10 @@ internal class ReceiptAnalyzer(private val lens: LensMonitor) : ImageAnalysis.An
             val viewport = PreviewViewport(w, h, rotation)
             // Avoid starting an AF sweep just before the crop changes.
             if (!current.automatic || current.zoom?.framing == true) {
+                val box = seen.box
+                val sweep = if (!current.automatic && seen.printed && !seen.clipped && box != null)
+                    FocusSweep.plan(gray, w, h, box) else null
+                current.updateSweep(now, sweep, rotation)
                 val outline = viewport.outline(gray, seen)
                 current.lastState = AutoShutter.State.SEARCHING
                 current.paper = outline != null || current.zoom?.framing == true
@@ -108,6 +120,7 @@ internal class ReceiptAnalyzer(private val lens: LensMonitor) : ImageAnalysis.An
             }
             current.rotation = rotation
             val status = shutter.update(gray, w, h, seen, now, reading)
+            current.updateSweep(now, shutter.focus?.sweep, rotation)
             current.paper = seen.visible || seen.printed
             val newFocus = shutter.focus !== current.lastFocus
             current.timing.preview(now, status, current.paper, newFocus && shutter.focus != null)

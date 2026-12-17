@@ -64,11 +64,23 @@ internal fun blankPaper(line: ByteArray): Boolean {
     return (left..right).all { gray(it) >= paper - 24 }
 }
 
-internal fun focusGap(height: Int, center: Int = height / 2, blank: (Int) -> Boolean): Int? {
+/** Search disjoint windows so two boundaries can never use the same gap. */
+internal fun focusCuts(height: Int, count: Int, blank: (Int) -> Boolean): IntArray? {
+    val cuts = IntArray(count + 1)
+    cuts[count] = height
+    for (i in 1 until count) {
+        cuts[i] = focusGap(height, height * i / count, height / (2 * count), blank) ?: return null
+    }
+    return cuts
+}
+
+internal fun focusGap(
+    height: Int, center: Int = height / 2, window: Int = height / 6, blank: (Int) -> Boolean
+): Int? {
     val radius = maxOf(3, height / 640)
     var run = 0
     var best: Int? = null
-    for (y in center - height / 6 until center + height / 6) {
+    for (y in center - window until center + window) {
         run = if (blank(y)) run + 1 else 0
         val cut = y + 1 - radius
         if (run >= 2 * radius && (best == null || abs(cut - center) < abs(best - center))) {

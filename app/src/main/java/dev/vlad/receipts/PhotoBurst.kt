@@ -7,6 +7,9 @@ import androidx.camera.view.LifecycleCameraController
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.Executor
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal fun takeBurst(
     camera: LifecycleCameraController,
@@ -71,6 +74,37 @@ internal fun takeAutoBurst(
                 else -> done()
             }
         }
+    }
+}
+
+/** The automatic shutter already metered the first area. Manual presses start
+ * with their own AF request. Never count a missed AF callback as a sharp frame. */
+internal suspend fun takeFocusSweep(
+    camera: LifecycleCameraController, view: androidx.camera.view.PreviewView,
+    sweep: FocusSweep, automatic: Boolean, active: () -> Boolean,
+    pipeline: ShotPipeline, timing: CaptureClock?, progress: (Int) -> Unit
+) {
+    suspend fun capture(): Boolean {
+        val frame = suspendCancellableCoroutine<FrameStream?> { continuation ->
+            captureFrame(camera, view.context.mainExecutor, active, timing) { continuation.resume(it) }
+        } ?: return false
+        pipeline.offer(frame.jpeg())
+        return true
+    }
+
+    val received = sweep.capture(automatic, active, progress, focus = { target ->
+        withTimeoutOrNull(2_500) {
+            suspendCancellableCoroutine { continuation ->
+                focusReceipt(camera, view, target, hold = true, meterExposure = false,
+                    meterSize = sweep.meterSize) {
+                    continuation.resume(it)
+                }
+            }
+        }
+    }, expose = ::capture)
+    if (active() && !received) {
+        camera.cameraControl?.cancelFocusAndMetering()
+        capture()
     }
 }
 

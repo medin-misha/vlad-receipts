@@ -329,7 +329,7 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    internal fun startAutoBurst() = ShotPipeline(viewModelScope)
+    internal fun startBurst(sweep: FocusSweep?) = ShotPipeline(viewModelScope, sweep = sweep)
 
     internal fun capture(
         frames: List<ByteArray>, preview: PreviewSample?, pipeline: ShotPipeline? = null,
@@ -371,6 +371,7 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (automatic) temporary = scan
                 if (!automatic) {
+                    scan.takeAnalysis()?.close()
                     screen = Screen.Review(withContext(Dispatchers.Default) { scan.forReview() })
                 } else if (scan.quality != Quality.CLEAR) {
                     val hint = if (scan.quality == Quality.BLURRY) R.string.auto_blurry_hint

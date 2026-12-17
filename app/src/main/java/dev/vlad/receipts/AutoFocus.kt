@@ -2,6 +2,7 @@ package dev.vlad.receipts
 
 import androidx.annotation.MainThread
 import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.MeteringPointFactory
 import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
 
@@ -14,6 +15,7 @@ internal fun focusReceipt(
     target: FocusTarget,
     hold: Boolean = false,
     meterExposure: Boolean = true,
+    meterSize: Float? = null,
     done: (FocusResult) -> Unit
 ) {
     val info = camera.cameraInfo ?: return done(FocusResult.FAILED)
@@ -22,7 +24,7 @@ internal fun focusReceipt(
 
     val future = try {
         val point = preview.meteringPointFactory.createPoint(
-            target.x * preview.width, target.y * preview.height
+            target.x * preview.width, target.y * preview.height, meterSize ?: MeteringPointFactory.getDefaultPointSize()
         )
         // CameraX can report support for AF + AE when only AE is available.
         val af = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF).build()

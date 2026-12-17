@@ -32,13 +32,14 @@ internal data class ExposurePlan(val retry: Boolean, val targets: List<FocusTarg
 /** Camera callbacks hand JPEGs to a single consumer in exposure order. */
 internal class ShotPipeline(
     private val scope: CoroutineScope,
+    sweep: FocusSweep? = null,
     fullDecode: (ByteBuffer) -> Scan = {
         Scan.decode(ImageDecoder.createSource(it), fromCamera = true, automatic = true, retainAnalysis = true)
     },
     assess: (ByteBuffer) -> ShotCandidate = ::assessJpeg
 ) {
     private val plan = CompletableDeferred<ExposurePlan>()
-    private val frames = Channel<ByteBuffer>(capacity = 3)
+    private val frames = Channel<ByteBuffer>(capacity = 4)
     private val winner = Channel<Scan>(onUndeliveredElement = { it.release() })
     private val worker = scope.launch(photoWorker) {
         try {
@@ -54,7 +55,9 @@ internal class ShotPipeline(
                     throw error
                 }
                 val scan = candidate.scan
-                if (!plan.isCompleted) {
+                if (sweep != null) {
+                    if (scan.quality != Quality.CLIPPED) stack.add(bytes)
+                } else if (!plan.isCompleted) {
                     val targets = scan.refocus
                     if (targets.isNotEmpty()) stack.add(bytes)
                     plan.complete(ExposurePlan(targets.isNotEmpty() || scan.quality != Quality.CLEAR ||
@@ -70,7 +73,7 @@ internal class ShotPipeline(
                 fullDecode(selected.original)
             }
             val output = if (stack.size > 1 && scan.quality != Quality.CLIPPED) {
-                adaptiveStack(scan, stack.filter { it !== selected.source }, fullDecode)
+                adaptiveStack(scan, stack.filter { it !== selected.source }, fullDecode, sweep)
             } else scan
             // The channel releases the winner if cancellation interrupts the transfer.
             winner.send(output)
@@ -97,7 +100,7 @@ internal class ShotPipeline(
     }
 
     fun offer(jpeg: ByteBuffer) {
-        // There are at most three frames. A late callback on a closed burst is harmless.
+        // There are at most four frames. A late callback on a closed burst is harmless.
         frames.trySend(jpeg)
     }
 

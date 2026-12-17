@@ -1,0 +1,110 @@
+package dev.vlad.receipts
+
+import dev.vlad.receipts.ReceiptDetector.Paper
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+
+class FocusSweepTest {
+    private val w = 640
+    private val h = 1000
+    private val long = Paper(90, 50, 290, 850)
+    private val medium = long.copy(right = 440)
+    private val gray = IntArray(w * h) { 210 }
+
+    private fun plan(box: Paper = long) = checkNotNull(FocusSweep.plan(gray, w, h, box))
+
+    @Test fun splitThePaperEvenWhenNoStrokesSurviveAtTheEnds() {
+        for ((box, count) in listOf(medium to 3, long to 4, long.copy(bottom = 650) to 4)) {
+            val sweep = plan(box)
+            assertEquals(count, sweep.targets.size)
+            for ((i, target) in sweep.targets.sortedBy { it.y }.withIndex()) {
+                assertEquals((box.left + box.right) / 2f, target.x * w, .01f)
+                assertEquals(box.top + box.height * (i + .5f) / count, target.y * h, 1f)
+            }
+            assertEquals(box, sweep.paper(w, h))
+            val retry = checkNotNull(FocusSweep.plan(gray, w, h, box, sweep.targets.first()))
+            assertNotEquals(sweep.targets.first(), retry.targets.first())
+            assertEquals(sweep.targets.toSet(), retry.targets.toSet())
+        }
+    }
+
+    @Test fun preferPrintOverAnEmptyGutterInEveryBand() {
+        for (y in 50 until 850) for (x in 115..150) {
+            if (x % 5 == 0 && y % 10 < 4) gray[y * w + x] = 30
+        }
+        val sweep = plan()
+        assertTrue(sweep.targets.all { it.x * w in 115f..151f })
+        val rotated = sweep.rotated(90)
+        assertTrue(rotated.horizontal)
+        assertEquals(.08f, sweep.meterSize, .001f)
+        assertEquals(sweep.meterSize, rotated.meterSize, .001f)
+        assertEquals(Paper(90, 150, 290, 950), rotated.paper(w, h))
+        assertEquals(sweep.targets.map { it.rotated(90) }, rotated.targets)
+        val sensor = checkNotNull(FocusSweep.plan(gray, h, w, Paper(50, 90, 850, 290)))
+        assertTrue(sensor.horizontal)
+        assertEquals(long, sensor.rotated(270).rotated(90).paper(w, h))
+    }
+
+    @Test fun noSweepForSmallShortOrUnboundedPaper() {
+        for (box in listOf(Paper(110, 30, 230, 480), Paper(10, 10, 510, 810), Paper(0, 0, w, h))) {
+            assertNull(FocusSweep.plan(gray, w, h, box))
+        }
+    }
+
+    @Test fun automaticShutterLocksTheFirstAreaBeforeCaptureAndKeepsTheRest() {
+        for (y in 70 until 830) for (x in 110..272) {
+            if (x % 6 < 3 && y % 24 < 8) gray[y * w + x] = 40
+        }
+        val shutter = AutoShutter()
+        val seen = ReceiptDetector.Observation(long, printed = true, visible = true)
+        for (t in 0L..1500L step 150L) {
+            if (shutter.update(gray, w, h, seen, t) == AutoShutter.State.CAPTURE) break
+            shutter.focus?.result = FocusResult.SUCCESS
+        }
+        assertNotNull(shutter.captured)
+        val request = checkNotNull(shutter.focus)
+        val sweep = checkNotNull(request.sweep)
+        assertEquals(request.target, sweep.targets.first())
+        assertEquals(4, sweep.targets.size)
+    }
+
+    @Test fun everyExposureFollowsItsOwnLockIncludingTheFirstManualOne() = runBlocking {
+        for (sweep in listOf(plan(), plan(medium))) for (automatic in listOf(true, false)) {
+            var locked = sweep.targets.first().takeIf { automatic }
+            val photos = mutableListOf<FocusTarget>()
+            val steps = mutableListOf<Int>()
+            assertTrue(sweep.capture(automatic, { true }, { steps.add(it) }, {
+                assertNull(locked)
+                locked = it
+                FocusResult.SUCCESS
+            }, {
+                photos.add(checkNotNull(locked))
+                locked = null
+                true
+            }))
+            assertEquals(sweep.targets, photos)
+            assertEquals((1..photos.size).toList(), steps)
+        }
+    }
+
+    @Test fun skipLostLocksAndStopOnCancellationOrUnsupportedMetering() = runBlocking {
+        val sweep = plan()
+        var photos = 0
+        val results = listOf(null, FocusResult.FAILED, FocusResult.SUCCESS).iterator()
+        assertTrue(sweep.capture(true, { true }, {}, { results.next() }, { photos++; true }))
+        assertEquals(2, photos)
+        assertFalse(sweep.capture(false, { true }, {}, { FocusResult.UNSUPPORTED }, { fail(); true }))
+        var active = true
+        assertFalse(sweep.capture(false, { active }, {}, {
+            active = false
+            FocusResult.SUCCESS
+        }, { fail(); true }))
+    }
+
+    @Test fun fourthsNeedThreeDistinctSafeGaps() {
+        val cuts = focusCuts(1200, 4) { it in 290..310 || it in 595..605 || it in 900..910 }
+        assertArrayEquals(intArrayOf(0, 300, 600, 903, 1200), cuts)
+        assertNull(focusCuts(1200, 4) { it in 290..310 || it in 900..910 })
+    }
+}

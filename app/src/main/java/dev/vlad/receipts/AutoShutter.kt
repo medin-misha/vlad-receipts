@@ -5,7 +5,8 @@ internal enum class FocusPass { SEARCH, TEXT, RETRY, CONTINUOUS }
 /** Search can wake a defocused lens but cannot authorize a photo. */
 internal class FocusRequest(
     val target: FocusTarget, val started: Long, val pass: FocusPass,
-    val frame: TripodFrame? = null, val initial: LensReading = LensReading.UNKNOWN
+    val frame: TripodFrame? = null, val initial: LensReading = LensReading.UNKNOWN,
+    val sweep: FocusSweep? = null
 ) {
     @Volatile var result: FocusResult? = null
     @Volatile var reused = false
@@ -165,7 +166,9 @@ internal class AutoShutter(
         fun start(pass: FocusPass, pointToAvoid: FocusTarget?): State {
             exposure.reset()
             exposure.stable(gray, w, box, focused = false)
-            focus = FocusRequest(FocusTarget.locate(gray, w, h, box, pointToAvoid), now, pass, measure(), lens)
+            val sweep = FocusSweep.plan(gray, w, h, box, pointToAvoid)
+            val target = sweep?.targets?.first() ?: FocusTarget.locate(gray, w, h, box, pointToAvoid)
+            focus = FocusRequest(target, now, pass, measure(), lens, sweep)
             return State.FOCUSING
         }
         if (request == null || request.pass == FocusPass.SEARCH) return start(FocusPass.TEXT, avoid)
