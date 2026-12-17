@@ -5,23 +5,21 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.text.format.Formatter
-import android.util.Patterns
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
@@ -32,11 +30,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private val mailSaver = listSaver<MailFields, String>(
-    save = { listOf(it.recipient, it.employee, it.employeeId, it.project, it.category, it.comment) },
-    restore = { MailFields(it[0], it[1], it[2], it[3], it[4], it[5]) }
-)
 
 internal fun gmailIntent(
     context: Context, series: ReceiptSeries, fields: MailFields, file: File, number: Int, total: Int
@@ -50,18 +43,15 @@ internal fun gmailIntent(
         appendLine(series.title)
         appendLine(part)
         appendLine()
-        line(R.string.mail_employee, fields.employee)
-        line(R.string.mail_employee_id, fields.employeeId)
-        line(R.string.mail_project, fields.project)
-        line(R.string.mail_category, fields.category)
-        line(R.string.mail_comment, fields.comment)
+        line(R.string.client, fields.client.name)
+        line(R.string.receipt_type, fields.receiptType)
         appendLine()
         line(R.string.mail_batch_id, series.id)
     }
     return Intent(Intent.ACTION_SEND).apply {
         setPackage("com.google.android.gm")
         type = "application/zip"
-        putExtra(Intent.EXTRA_EMAIL, arrayOf(fields.recipient))
+        putExtra(Intent.EXTRA_EMAIL, arrayOf(fields.client.email))
         putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.mail_subject, series.title, part))
         putExtra(Intent.EXTRA_TEXT, body)
         putExtra(Intent.EXTRA_STREAM, uri)
@@ -76,8 +66,13 @@ internal fun BatchMailScreen(series: ReceiptSeries, close: () -> Unit) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val focus = LocalFocusManager.current
     val scope = rememberCoroutineScope()
-    val directory = File(context.cacheDir, "mail")
-    var fields by rememberSaveable(stateSaver = mailSaver) { mutableStateOf(MailFields()) }
+    val cache = File(context.cacheDir, "mail")
+    val store = rememberClientStore()
+    val directory = store.directory
+    var selectedId by rememberSaveable { mutableStateOf(directory.suggested?.id) }
+    var type by rememberSaveable { mutableStateOf("") }
+    val client = directory.clients.find { it.id == selectedId }
+    val fields = if (client != null && type.isNotBlank()) MailFields(client, type) else null
     var preparing by remember { mutableStateOf(false) }
     var error by remember { mutableIntStateOf(0) }
     var archives by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
@@ -91,17 +86,18 @@ internal fun BatchMailScreen(series: ReceiptSeries, close: () -> Unit) {
             }
         })
     }
-    val valid = Patterns.EMAIL_ADDRESS.matcher(fields.recipient.trim()).matches()
     val count = remember(batch) {
         try { mailParts(batch.items).size } catch (_: IOException) { 0 }
     }
 
     fun open(index: Int) {
-        val file = File(directory, archives[index])
+        val details = fields ?: return
+        val file = File(cache, archives[index])
         error = when {
             !file.isFile -> R.string.mail_missing
             else -> try {
-                context.startActivity(gmailIntent(context, series, fields.trimmed(), file, index + 1, archives.size))
+                context.startActivity(gmailIntent(context, series, details, file, index + 1, archives.size))
+                if (directory.lastId != details.client.id) store.update(directory.copy(lastId = details.client.id))
                 if (index !in opened) opened = opened + index
                 0
             } catch (_: ActivityNotFoundException) {
@@ -113,14 +109,13 @@ internal fun BatchMailScreen(series: ReceiptSeries, close: () -> Unit) {
     }
 
     fun prepare() {
-        if (preparing || !valid) return
+        if (preparing || fields == null) return
         focus.clearFocus()
         preparing = true
         error = 0
-        val details = fields.trimmed()
         scope.launch {
             try {
-                val files = withContext(Dispatchers.IO) { batch.export(directory, details) }
+                val files = withContext(Dispatchers.IO) { batch.export(cache, fields) }
                 archives = files.map { it.name }
                 opened = emptyList()
                 if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) open(0)
@@ -150,11 +145,15 @@ internal fun BatchMailScreen(series: ReceiptSeries, close: () -> Unit) {
             }
             if (count > 1) Text(stringResource(R.string.mail_parts, count), color = Pine)
             if (archives.isEmpty()) {
-                MailPresets(fields, !preparing, valid) { fields = it }
-                MailForm(fields, valid, !preparing) { fields = it }
+                Text(stringResource(R.string.client), color = Muted, fontWeight = FontWeight.SemiBold)
+                ClientPicker(store, client, !preparing) { selectedId = it.id }
+                OutlinedTextField(type, { if (it.length <= 100) type = it },
+                    Modifier.fillMaxWidth(), enabled = !preparing, singleLine = true,
+                    label = { Text(stringResource(R.string.receipt_type)) })
                 Text(stringResource(R.string.mail_hint), color = Muted)
             } else {
-                Text(fields.recipient.trim(), fontWeight = FontWeight.SemiBold)
+                Text(client?.email.orEmpty(), fontWeight = FontWeight.SemiBold)
+                Text(type.trim(), color = Muted)
                 archives.indices.forEach { index ->
                     OutlinedButton({ open(index) }, Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
                         Glyph(Symbol.Mail)
@@ -174,7 +173,7 @@ internal fun BatchMailScreen(series: ReceiptSeries, close: () -> Unit) {
                 color = MaterialTheme.colorScheme.error)
             if (archives.isEmpty()) {
                 Button(::prepare, Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                    enabled = valid && !preparing, shape = RoundedCornerShape(20.dp)) {
+                    enabled = fields != null && !preparing, shape = RoundedCornerShape(20.dp)) {
                     if (preparing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     else Glyph(Symbol.Mail)
                     Spacer(Modifier.width(10.dp))
@@ -188,24 +187,40 @@ internal fun BatchMailScreen(series: ReceiptSeries, close: () -> Unit) {
 }
 
 @Composable
-private fun MailForm(fields: MailFields, valid: Boolean, enabled: Boolean, change: (MailFields) -> Unit) {
-    @Composable
-    fun field(label: Int, value: String, update: (String) -> Unit) {
-        val email = label == R.string.mail_recipient
-        val comment = label == R.string.mail_comment
-        val invalid = email && value.isNotBlank() && !valid
-        val limit = if (comment) 1000 else if (email) 254 else 100
-        OutlinedTextField(value, { if (it.length <= limit) update(it) }, Modifier.fillMaxWidth(),
-            label = { Text(stringResource(label)) }, enabled = enabled, singleLine = !comment,
-            minLines = if (comment) 2 else 1, maxLines = if (comment) 5 else 1,
-            keyboardOptions = if (email) KeyboardOptions(keyboardType = KeyboardType.Email) else KeyboardOptions.Default,
-            isError = invalid, supportingText = if (invalid) {{ Text(stringResource(R.string.mail_invalid)) }} else null)
+private fun ClientPicker(store: ClientStore, selected: Client?, enabled: Boolean, select: (Client) -> Unit) {
+    var choosing by rememberSaveable { mutableStateOf(false) }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    val clients = store.directory.clients
+    if (selected == null) {
+        OutlinedButton({ if (clients.isEmpty()) adding = true else choosing = true },
+            Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = enabled) {
+            Glyph(Symbol.Client)
+            Spacer(Modifier.width(10.dp))
+            Text(stringResource(if (clients.isEmpty()) R.string.add_client else R.string.select_client))
+        }
+    } else {
+        ClientRow(selected, { choosing = true }, enabled) { Glyph(Symbol.Forward, color = Pine) }
     }
-    field(R.string.mail_recipient, fields.recipient) { change(fields.copy(recipient = it)) }
-    Text(stringResource(R.string.mail_details), color = Muted, fontWeight = FontWeight.SemiBold)
-    field(R.string.mail_employee, fields.employee) { change(fields.copy(employee = it)) }
-    field(R.string.mail_employee_id, fields.employeeId) { change(fields.copy(employeeId = it)) }
-    field(R.string.mail_project, fields.project) { change(fields.copy(project = it)) }
-    field(R.string.mail_category, fields.category) { change(fields.copy(category = it)) }
-    field(R.string.mail_comment, fields.comment) { change(fields.copy(comment = it)) }
+    if (choosing) AlertDialog(
+        onDismissRequest = { choosing = false },
+        title = { Text(stringResource(R.string.select_client)) },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(clients, key = { it.id }) { client ->
+                    ClientRow(client, { select(client); choosing = false }) {
+                        if (client.id == selected?.id) Glyph(Symbol.Check, color = Pine)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton({ choosing = false; adding = true }) { Text(stringResource(R.string.add_client)) }
+        },
+        dismissButton = { TextButton({ choosing = false }) { Text(stringResource(R.string.cancel)) } }
+    )
+    if (adding) ClientEditor(null, { adding = false }) { client ->
+        store.update(store.directory.save(client))
+        select(client)
+        adding = false
+    }
 }

@@ -14,22 +14,19 @@ import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-internal data class MailFields(
-    val recipient: String = "",
-    val employee: String = "",
-    val employeeId: String = "",
-    val project: String = "",
-    val category: String = "",
-    val comment: String = ""
-) {
-    fun trimmed() = MailFields(recipient.trim(), employee.trim(), employeeId.trim(),
-        project.trim(), category.trim(), comment.trim())
+internal class MailFields(val client: Client, type: String) {
+    val receiptType = type.trim()
+    init {
+        require(receiptType.isNotEmpty())
+    }
 }
 
 internal data class MailReceipt(
     val id: String, val name: String, val saved: Long, val bytes: Long, val isPhoto: Boolean,
     val open: () -> InputStream
-)
+) {
+    fun path(position: Int) = "receipts/" + position.toString().padStart(3, '0') + if (isPhoto) ".jpg" else ".pdf"
+}
 
 internal class AttachmentTooLarge : IOException()
 
@@ -40,15 +37,16 @@ internal fun mailParts(items: List<MailReceipt>): List<List<MailReceipt>> {
     require(items.isNotEmpty())
     val parts = mutableListOf<List<MailReceipt>>()
     var start = 0
-    var remaining = MAX_ZIP_BYTES - 32_000
+    val capacity = MAX_ZIP_BYTES - 32_000 - items.size * 64L // Each part includes the entire link index.
+    var remaining = capacity
     items.forEachIndexed { index, item ->
         if (item.bytes <= 0) throw IOException()
-        if (item.bytes > MAX_ZIP_BYTES - 34_000) throw AttachmentTooLarge()
+        if (item.bytes > capacity - 2_000) throw AttachmentTooLarge()
         val cost = item.bytes + 2_000
         if (cost > remaining) {
             parts.add(items.subList(start, index))
             start = index
-            remaining = MAX_ZIP_BYTES - 32_000
+            remaining = capacity
         }
         remaining -= cost
     }
@@ -63,6 +61,16 @@ internal data class MailBatch(
         val parts = mailParts(items)
         val exportId = UUID.randomUUID().toString()
         val now = Instant.now()
+        val links = JsonArray()
+        parts.forEachIndexed { index, part ->
+            part.forEach { item ->
+                val path = item.path(links.size() + 1)
+                links.add(JsonObject().apply {
+                    addProperty("part", index + 1)
+                    addProperty("href", path)
+                })
+            }
+        }
         directory.mkdirs()
         val expiry = now.minusSeconds(24 * 3600).toEpochMilli()
         directory.listFiles()?.filter { it.name.startsWith("receipts_") && it.extension == "zip" &&
@@ -79,8 +87,7 @@ internal data class MailBatch(
                     zip.setLevel(0) // JPEG data is already compressed.
                     for (item in part) {
                         currentCoroutineContext().ensureActive()
-                        val number = (++position).toString().padStart(3, '0')
-                        val path = "receipts/$number." + if (item.isPhoto) "jpg" else "pdf"
+                        val path = item.path(++position)
                         zip.putNextEntry(ZipEntry(path))
                         val digest = MessageDigest.getInstance("SHA-256")
                         val copied = DigestInputStream(item.open(), digest).use { it.copyTo(zip) }
@@ -97,7 +104,7 @@ internal data class MailBatch(
                         })
                     }
                     val metadata = JsonObject().apply {
-                        addProperty("schema_version", 1)
+                        addProperty("schema_version", 2)
                         addProperty("export_id", exportId)
                         addProperty("exported_at", now.toString())
                         add("batch", JsonObject().apply {
@@ -110,13 +117,12 @@ internal data class MailBatch(
                             addProperty("number", index + 1)
                             addProperty("total", parts.size)
                         })
-                        add("sender", JsonObject().apply {
-                            addProperty("name", fields.employee)
-                            addProperty("employee_id", fields.employeeId)
+                        add("client", JsonObject().apply {
+                            addProperty("name", fields.client.name)
+                            addProperty("email", fields.client.email)
                         })
-                        addProperty("project", fields.project)
-                        addProperty("category", fields.category)
-                        addProperty("comment", fields.comment)
+                        addProperty("receipt_type", fields.receiptType)
+                        add("receipt_links", links)
                         add("receipts", receipts)
                     }
                     zip.putNextEntry(ZipEntry("metadata.json"))

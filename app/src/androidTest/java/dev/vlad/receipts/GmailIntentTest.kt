@@ -15,13 +15,14 @@ class GmailIntentTest {
         try {
             file.writeText("test")
             val series = ReceiptSeries.start(false, "Demo")
-            val fields = MailFields("test@example.com", project = "Demo project")
+            val fields = MailFields(Client("Demo client", "test@example.com"), "Demo type")
             val intent = gmailIntent(app, series, fields, file, 1, 2)
             assertEquals(Intent.ACTION_SEND, intent.action)
             assertEquals("com.google.android.gm", intent.`package`)
             assertEquals("application/zip", intent.type)
-            assertEquals(fields.recipient, intent.getStringArrayExtra(Intent.EXTRA_EMAIL)!!.single())
-            assertTrue(intent.getStringExtra(Intent.EXTRA_TEXT)!!.contains(fields.project))
+            assertEquals(fields.client.email, intent.getStringArrayExtra(Intent.EXTRA_EMAIL)!!.single())
+            assertTrue(intent.getStringExtra(Intent.EXTRA_TEXT)!!.contains(fields.client.name))
+            assertTrue(intent.getStringExtra(Intent.EXTRA_TEXT)!!.contains(fields.receiptType))
             assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, intent.flags)
             val uri = intent.clipData!!.getItemAt(0).uri
             assertEquals("content", uri.scheme)

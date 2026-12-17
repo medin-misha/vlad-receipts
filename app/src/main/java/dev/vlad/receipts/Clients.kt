@@ -99,9 +99,9 @@ internal fun ColumnScope.ClientsTab() {
 }
 
 @Composable
-internal fun ClientRow(client: Client, select: () -> Unit, trailing: @Composable () -> Unit = {}) {
+internal fun ClientRow(client: Client, select: () -> Unit, enabled: Boolean = true, trailing: @Composable () -> Unit = {}) {
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = Color.White) {
-        Row(Modifier.clickable(onClick = select).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.clickable(enabled = enabled, onClick = select).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(42.dp).background(Leaf, RoundedCornerShape(14.dp)), Alignment.Center) {
                 Glyph(Symbol.Client, color = Pine)
             }
@@ -120,11 +120,32 @@ internal fun ClientEditor(existing: Client?, close: () -> Unit, save: (Client) -
     var email by rememberSaveable { mutableStateOf(existing?.email.orEmpty()) }
     val valid = Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()
     val invalid = email.isNotBlank() && !valid
+    val context = LocalContext.current
+    val presets = remember {
+        if (existing == null) presetContacts(context.getSharedPreferences("mail_presets", Context.MODE_PRIVATE).all)
+        else emptyList()
+    }
     AlertDialog(
         onDismissRequest = close,
         title = { Text(stringResource(if (existing == null) R.string.add_client else R.string.edit_client)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (presets.isNotEmpty()) {
+                    var expanded by remember { mutableStateOf(false) }
+                    Box {
+                        TextButton({ expanded = true }) { Text(stringResource(R.string.from_preset)) }
+                        DropdownMenu(expanded, { expanded = false }) {
+                            presets.forEach { preset ->
+                                DropdownMenuItem(text = { Column { Text(preset.name); Text(preset.email, color = Muted) } },
+                                    onClick = {
+                                        name = preset.name
+                                        email = preset.email
+                                        expanded = false
+                                    })
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(name, { if (it.length <= 100) name = it }, Modifier.fillMaxWidth(),
                     singleLine = true, label = { Text(stringResource(R.string.name)) })
                 OutlinedTextField(email, { if (it.length <= 254) email = it }, Modifier.fillMaxWidth(),

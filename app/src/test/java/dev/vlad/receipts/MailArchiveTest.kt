@@ -3,6 +3,7 @@ package dev.vlad.receipts
 import com.google.gson.JsonParser
 import java.io.File
 import java.io.IOException
+import java.time.Instant
 import java.util.zip.ZipFile
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -14,7 +15,11 @@ class MailArchiveTest {
     @get:Rule val folder = TemporaryFolder()
     private val sample = MailReceipt("one", "../\"Čaj\"", 1000, 3, true) { "abc".byteInputStream() }
     private val batch = MailBatch("batch", "Test", 0, listOf(sample, sample.copy(id = "two", isPhoto = false)))
-    private val fields = MailFields("test@example.com", "Example", "42", "Demo", "Food", "A\nB")
+    private val fields = MailFields(Client("Example", "test@example.com"), "  Test type  ")
+
+    @Test fun requiresReceiptType() {
+        assertThrows(IllegalArgumentException::class.java) { MailFields(fields.client, " ") }
+    }
 
     private fun metadata(file: File) = ZipFile(file).use { zip ->
         zip.getInputStream(zip.getEntry("metadata.json")).reader().use { JsonParser.parseReader(it).asJsonObject }
@@ -28,11 +33,18 @@ class MailArchiveTest {
             assertEquals("abc", zip.getInputStream(zip.getEntry("receipts/001.jpg")).reader().readText())
         }
         val json = metadata(file)
-        assertFalse(json.toString().contains(fields.recipient))
+        assertEquals(2, json["schema_version"].asInt)
+        assertEquals("Example", json["client"].asJsonObject["name"].asString)
+        assertEquals(fields.client.email, json["client"].asJsonObject["email"].asString)
+        assertEquals("Test type", json["receipt_type"].asString)
+        assertFalse(json.has("sender"))
+        assertFalse(json.has("comment"))
+        assertNotNull(Instant.parse(json["exported_at"].asString))
         assertEquals("batch", json["batch"].asJsonObject["id"].asString)
-        assertEquals("42", json["sender"].asJsonObject["employee_id"].asString)
-        assertEquals(fields.comment, json["comment"].asString)
         val items = json["receipts"].asJsonArray
+        assertEquals("1970-01-01T00:00:01Z", items[0].asJsonObject["saved_at"].asString)
+        assertEquals(listOf("receipts/001.jpg", "receipts/002.pdf"),
+            json["receipt_links"].asJsonArray.map { it.asJsonObject["href"].asString })
         assertEquals(sample.name, items[0].asJsonObject["name"].asString)
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
             items[0].asJsonObject["sha256"].asString)
@@ -48,6 +60,15 @@ class MailArchiveTest {
         assertTrue(files.all { it.length() <= 20_000_000 })
         val json = files.map(::metadata)
         assertEquals(json[0]["export_id"], json[1]["export_id"])
+        assertEquals(json[0]["exported_at"], json[1]["exported_at"])
+        assertEquals(json[0]["receipt_links"], json[1]["receipt_links"])
+        val links = json[0]["receipt_links"].asJsonArray
+        assertEquals(2, links.size())
+        for (link in links.map { it.asJsonObject }) {
+            ZipFile(files[link["part"].asInt - 1]).use { zip ->
+                assertNotNull(zip.getEntry(link["href"].asString))
+            }
+        }
         assertEquals(2, json[0]["part"].asJsonObject["total"].asInt)
         assertEquals(2, json[1]["part"].asJsonObject["number"].asInt)
         assertEquals("receipts/002.pdf", json[1]["receipts"].asJsonArray.single().asJsonObject["file"].asString)
