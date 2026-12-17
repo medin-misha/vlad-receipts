@@ -46,9 +46,9 @@ internal class ReceiptMotion(private val useOpenCv: Boolean = true) {
             old == null -> false
             sameSpan(old.left - box.left, old.right - box.right, box.width) &&
                 sameSpan(old.top - box.top, old.bottom - box.bottom, box.height) -> compare(gray, box)
-            // Focus and exposure can expand or shrink a small bright outline.
+            // Focus and exposure can expand or shrink the outline even on long rolls.
             // Compare only the shared interior at fixed sensor coordinates.
-            old.compact && box.compact && box.width < w && box.height < h &&
+            box.width < w && box.height < h &&
                 old.width < w && old.height < h &&
                 centeredResize(old.left - box.left, old.right - box.right, box.width) &&
                 centeredResize(old.top - box.top, old.bottom - box.bottom, box.height) ->
@@ -63,9 +63,12 @@ internal class ReceiptMotion(private val useOpenCv: Boolean = true) {
             abs(old.left - box.left) <= 2 && abs(old.right - box.right) <= 2 &&
             abs(old.top - box.top) <= 2 && abs(old.bottom - box.bottom) <= 2 &&
             sharpnessChangedInPlace(gray, box)
-        // CameraX reuses the input array. A moving frame is still the next reference.
-        gray.copyInto(previous)
-        previousBox = box
+        // Anchor the entire stability window to one frame. A series of tiny
+        // steps in the same direction must not pass as hand tremor.
+        if (!steady) {
+            gray.copyInto(previous)
+            previousBox = box
+        }
         return steady
     }
 
@@ -74,7 +77,7 @@ internal class ReceiptMotion(private val useOpenCv: Boolean = true) {
     private fun sameSpan(start: Int, end: Int, length: Int): Boolean {
         val a = abs(start)
         val b = abs(end)
-        return minOf(a, b) <= 3 && maxOf(a, b) <= (length / 16).coerceIn(3, 20)
+        return minOf(a, b) <= 4 && maxOf(a, b) <= (length / 16).coerceIn(4, 24)
     }
 
     private fun centeredResize(start: Int, end: Int, length: Int): Boolean =
@@ -140,19 +143,34 @@ internal class ReceiptMotion(private val useOpenCv: Boolean = true) {
 
         // Compare local contrast at strokes. Blank margins and exposure offsets
         // should have little influence even if the sheet fills the whole view.
+        if (matchesEdges(gray, area, 0)) return true
+        // When optical flow is unavailable, allow one common pixel offset
+        // for the whole print. Independent offsets could hide changed text.
+        if (area.width < 5 || area.height < 5) return false
+        val inner = Paper(area.left + 1, area.top + 1, area.right - 1, area.bottom - 1)
+        for (y in -1..1) for (x in -1..1) {
+            if ((x != 0 || y != 0) && matchesEdges(gray, inner, y * width + x)) return true
+        }
+        return false
+    }
+
+    private fun matchesEdges(gray: IntArray, area: Paper, offset: Int): Boolean {
         var edges = 0
         var changed = 0
         for (y in area.top until area.bottom) for (x in area.left until area.right) {
             val i = y * width + x
+            val j = i + offset
             val gx = previous[i] - previous[i - 1]
             val gy = previous[i] - previous[i - width]
-            val nx = gray[i] - gray[i - 1]
-            val ny = gray[i] - gray[i - width]
+            val nx = gray[j] - gray[j - 1]
+            val ny = gray[j] - gray[j - width]
             if (max(max(abs(gx), abs(gy)), max(abs(nx), abs(ny))) < 24) continue
             edges++
             if (abs(gx - nx) > 22 || abs(gy - ny) > 22) changed++
+            // Discard implausible offsets early on a moving frame.
+            if (offset != 0 && edges == 128 && changed > 96) return false
         }
-        return edges >= 24 && changed * 5 <= edges
+        return edges >= 24 && changed * 4 <= edges
     }
 
     /** Null means too few trustworthy correspondences to judge the frame. */
@@ -191,10 +209,10 @@ internal class ReceiptMotion(private val useOpenCv: Boolean = true) {
                 reliable++
                 val dx = to[i].x - from[i].x
                 val dy = to[i].y - from[i].y
-                if (dx * dx + dy * dy <= 1.5 * 1.5) still++
+                if (dx * dx + dy * dy <= 2.5 * 2.5) still++
             }
             if (reliable < 8 || reliable * 2 < from.size) return null
-            return still * 4 >= reliable * 3
+            return still * 3 >= reliable * 2
         } catch (_: CvException) {
             return null
         } catch (_: LinkageError) {

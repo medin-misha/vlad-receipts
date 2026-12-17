@@ -7,11 +7,17 @@ import org.junit.Test
 class StabilityWindowTest {
     private val window = StabilityWindow()
 
-    @Test fun firstFrameStartsThe450msWindow() {
+    @Test fun firstFrameStartsThe300msWindow() {
         assertFalse(window.ready(0, false))
         assertFalse(window.ready(145, true))
-        assertFalse(window.ready(300, true))
-        assertTrue(window.ready(450, true))
+        assertFalse(window.ready(299, true))
+        assertTrue(window.ready(300, true))
+    }
+
+    @Test fun aSingleSlowPairCannotTriggerEvenAfter300ms() {
+        assertFalse(window.ready(0, false))
+        assertFalse(window.ready(400, true))
+        assertTrue(window.ready(460, true))
     }
 
     @Test fun motionRestartsTheClock() {
@@ -19,9 +25,8 @@ class StabilityWindowTest {
         assertFalse(window.ready(300, true))
         assertFalse(window.ready(450, false))
         assertFalse(window.ready(600, true))
-        assertFalse(window.ready(750, true))
-        assertFalse(window.ready(899, true))
-        assertTrue(window.ready(1069, true))
+        assertFalse(window.ready(749, true))
+        assertTrue(window.ready(750, true))
     }
 
     @Test fun onlyGapsOver400msInterruptStability() {
@@ -57,8 +62,7 @@ class StabilityWindowTest {
     @Test fun sparsePreviewUsesNormalWindowEvenOnTripod() {
         assertFalse(window.ready(0, false))
         assertFalse(window.ready(300, true, tripod = true))
-        assertFalse(window.ready(400, true, tripod = true))
-        assertTrue(window.ready(450, true, tripod = true))
+        assertTrue(window.ready(400, true, tripod = true))
     }
 
     @Test fun motionAndResetClearTripodProgress() {

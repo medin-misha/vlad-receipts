@@ -34,8 +34,8 @@ class ReceiptChangeTest {
         assertEquals(State.STEADY, gate.read(replacement, 150))
         assertEquals(State.FOCUSING, gate.read(replacement, 210))
         requireNotNull(gate.focus).result = FocusResult.SUCCESS
-        for (now in 270L..570L step 60) assertEquals(State.EXPOSURE, gate.read(replacement, now))
-        assertEquals(State.CAPTURE, gate.read(replacement, 630))
+        for (now in 270L..390L step 60) assertEquals(State.EXPOSURE, gate.read(replacement, now))
+        assertEquals(State.CAPTURE, gate.read(replacement, 450))
         assertNotNull(gate.captured)
         val next = AutoShutter(saved)
         assertEquals(State.WAITING, next.read(original, 450))

@@ -358,11 +358,11 @@ class AutoPhotoTest {
         val request = requireNotNull(gate.focus)
         assertEquals(FocusPass.TEXT, request.pass)
         request.result = FocusResult.SUCCESS
-        for (t in listOf(230L, 310L, 390L)) {
+        for (t in listOf(195L, 240L, 299L)) {
             assertEquals(State.EXPOSURE, feed(gate, frame, t))
             assertNull(gate.captured)
         }
-        assertEquals(State.CAPTURE, feed(gate, frame, 470))
+        assertEquals(State.CAPTURE, feed(gate, frame, 300))
         assertSame(request, gate.focus)
     }
 

@@ -48,8 +48,22 @@ class RapidCaptureTest {
         assertNotNull(gate.focus?.measured)
 
         val unknown = reused()
-        for (t in 120L..420L step 60) assertEquals(State.EXPOSURE, unknown.feed(t, LensReading.UNKNOWN))
-        assertEquals(State.CAPTURE, unknown.feed(480, LensReading.UNKNOWN))
+        for (t in 120L..240L step 60) assertEquals(State.EXPOSURE, unknown.feed(t, LensReading.UNKNOWN))
+        assertEquals(State.CAPTURE, unknown.feed(300, LensReading.UNKNOWN))
+    }
+
+    @Test fun handTremorKeepsTheOriginalFocusUntilCapture() {
+        val gate = AutoShutter()
+        val shifted = IntArray(print.size) { print[(it + 1) % print.size] }
+        assertEquals(State.STEADY, gate.feed(0))
+        assertEquals(State.FOCUSING, gate.feed(60, gray = shifted))
+        val request = requireNotNull(gate.focus)
+        request.result = FocusResult.SUCCESS
+        assertEquals(State.EXPOSURE, gate.feed(120))
+        assertEquals(State.EXPOSURE, gate.feed(180, gray = shifted))
+        assertEquals(State.EXPOSURE, gate.feed(240))
+        assertEquals(State.CAPTURE, gate.feed(300, gray = shifted))
+        assertSame(request, gate.focus)
     }
 
     @Test fun staleLockChangedDistanceAndMovementCannotPassFastPath() {
@@ -107,9 +121,9 @@ class RapidCaptureTest {
         request.result = FocusResult.SUCCESS
         val failed = CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED
         assertEquals(State.EXPOSURE, gate.feed(120, lens(50, failed)))
-        for (t in 180L..420L step 60) gate.feed(t)
+        for (t in 180L..240L step 60) gate.feed(t)
         assertSame(request, gate.focus)
-        assertEquals(State.FOCUSING, gate.feed(480, lens(480, failed)))
+        assertEquals(State.FOCUSING, gate.feed(300, lens(300, failed)))
         assertEquals(FocusPass.RETRY, gate.focus?.pass)
         assertNull(gate.captured)
     }
@@ -127,8 +141,8 @@ class RapidCaptureTest {
         assertEquals(State.FOCUSING, gate.feed(180))
         assertSame(request, gate.focus)
         request.result = FocusResult.SUCCESS
-        for (t in 240L..600L step 60) assertNotEquals(State.CAPTURE, gate.feed(t))
-        assertEquals(State.CAPTURE, gate.feed(660))
+        for (t in 240L..420L step 60) assertNotEquals(State.CAPTURE, gate.feed(t))
+        assertEquals(State.CAPTURE, gate.feed(480))
     }
 
     @Test fun droppedSingleRowStartsNewCaptureBeforeBannerExpires() {
@@ -139,8 +153,8 @@ class RapidCaptureTest {
         assertEquals(State.STEADY, gate.feed(150, gray = before))
         assertEquals(State.FOCUSING, gate.feed(210, gray = before))
         gate.focus!!.result = FocusResult.SUCCESS
-        for (t in 270L..570L step 60) assertNotEquals(State.CAPTURE, gate.feed(t, gray = before))
-        assertEquals(State.CAPTURE, gate.feed(630, gray = before))
+        for (t in 270L..390L step 60) assertNotEquals(State.CAPTURE, gate.feed(t, gray = before))
+        assertEquals(State.CAPTURE, gate.feed(450, gray = before))
     }
 
     @Test fun failedFirstRequestDoesNotCountAsAPhoto() {

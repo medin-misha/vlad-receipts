@@ -29,6 +29,23 @@ class ReceiptMotionTest {
         assertFalse(motion.steady(gray, w, h, box))
     }
 
+    @Test fun onePixelTremorIsFineButContinuousDriftResetsTheReference() {
+        assertFalse(motion.steady(frame(), w, h, box))
+        assertTrue(motion.steady(frame(-1, 1), w, h, box))
+        assertTrue(motion.steady(frame(1, -1), w, h, box))
+        assertTrue(motion.steady(frame(), w, h, box))
+        assertTrue(motion.steady(frame(1), w, h, box))
+        assertFalse(motion.steady(frame(2), w, h, box))
+        assertTrue(motion.steady(frame(2), w, h, box))
+    }
+
+    @Test fun longReceiptCanChangeOutlineWhileTheInkStaysPut() {
+        assertFalse(motion.steady(frame(), w, h, box))
+        val expanded = Paper(25, 4, 95, 156)
+        assertTrue(motion.steady(frame(), w, h, expanded))
+        assertFalse(motion.steady(frame(dy = 3), w, h, expanded))
+    }
+
     @Test fun movingTextInReusedBufferRequiresAnotherStillFrame() {
         val gray = frame()
         val full = Paper(0, 0, w, h)
