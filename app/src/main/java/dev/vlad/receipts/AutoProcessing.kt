@@ -10,6 +10,7 @@ import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognizer
+import dev.vlad.receipts.ReceiptDetector.Paper
 import org.opencv.android.Utils
 import org.opencv.core.CvException
 import org.opencv.core.Mat
@@ -82,7 +83,10 @@ internal fun automaticScan(image: Bitmap, checkFrame: Boolean = true, retainAnal
     val w = detail.width
     val h = detail.height
     // Keep the entire frame through shot selection and OCR. Only the archive writer crops it.
-    val seen = if (checkFrame) CameraDetector().observe(gray, w, h) else null
+    var mask: Paper? = null
+    val seen = if (checkFrame) CameraDetector { pixels, width, height ->
+        ReceiptSegmentation.find(pixels, width, height).also { mask = it }
+    }.observe(gray, w, h) else null
     if (seen?.clipped == true) return Scan(image, Quality.CLIPPED, true)
     val base = Sharpness.check(gray, w, h)
     val sheet = seen?.box
@@ -105,13 +109,26 @@ internal fun automaticScan(image: Bitmap, checkFrame: Boolean = true, retainAnal
         Scan(image, base, true)
     } finally {
         if (!retained) text.close()
+    }.also { scan ->
+        if (seen != null) {
+            val paper = sheet?.takeIf { seen.printed && it.width < w && it.height < h }
+            scan.outline = CaptureOutline(w, h, paper, mask)
+        }
     }
 }
 
 internal class BlurredText : Exception()
 
 internal fun readAutomatic(scan: Scan, client: TextRecognizer, debug: CameraDebugLog? = null): ReceiptText.Signature? =
-    readAutomatic(scan.takeAnalysis() ?: TextSample(scan.image), client, debug)
+    readAutomatic(scan.takeAnalysis() ?: TextSample(scan.image), client, debug) { lines, w, h, angle ->
+        // Only geometry survives recognition. The writer reads it after approval.
+        val boxes = lines.mapNotNull { it.boundingBox }
+        if (boxes.size == lines.size) {
+            val area = Paper(boxes.minOf { it.left }, boxes.minOf { it.top },
+                boxes.maxOf { it.right }, boxes.maxOf { it.bottom })
+            scan.recognizedArea = area.unrotate(w, h, angle, scan.image.width, scan.image.height)
+        }
+    }
 
 internal fun readAutomatic(image: Bitmap, client: TextRecognizer): ReceiptText.Signature? =
     readAutomatic(TextSample(image), client)
@@ -125,7 +142,10 @@ private fun Bitmap.plan(): OcrPlan {
     }
 }
 
-private fun readAutomatic(sample: TextSample, client: TextRecognizer, debug: CameraDebugLog? = null): ReceiptText.Signature? =
+private fun readAutomatic(
+    sample: TextSample, client: TextRecognizer, debug: CameraDebugLog? = null,
+    onRead: ((List<Text.Line>, Int, Int, Int) -> Unit)? = null
+): ReceiptText.Signature? =
     sample.use {
         val tracing = BuildConfig.DEBUG || debug != null
         fun report(message: String) {
@@ -164,6 +184,7 @@ private fun readAutomatic(sample: TextSample, client: TextRecognizer, debug: Cam
                         val input = working.color
                         if (native && criticalLinesBlurry(upright.gray(), lines, input.width, input.height))
                             throw BlurredText()
+                        onRead?.invoke(lines, input.width, input.height, angle)
                         return signature
                     } finally {
                         if (working !== upright) working.close()

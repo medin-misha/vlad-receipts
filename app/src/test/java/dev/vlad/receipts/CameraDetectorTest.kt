@@ -25,6 +25,10 @@ class CameraDetectorTest {
         val detector = CameraDetector { _, _, _ -> Paper(264, 420, 320, 492) }
         val seen = detector.observe(gray, w, h)
         assertEquals(slip, seen.box)
+        // The global detector cannot find this receipt a second time at save.
+        assertNull(receiptCrop(gray, w, h))
+        val crop = requireNotNull(receiptCrop(gray, w, h, verified = seen.box))
+        assertEquals(Paper(260, 418, 324, 496), crop.bounds)
         assertTrue(seen.printed)
         assertNull(detector.zoomHint)
     }

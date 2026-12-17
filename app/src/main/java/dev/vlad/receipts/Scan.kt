@@ -13,6 +13,8 @@ data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean
     // Only the live burst retains an OCR sample. Copies for the editor never inherit it.
     internal var refocus: List<FocusTarget> = emptyList()
     internal var analysis: TextSample? = null
+    internal var outline: CaptureOutline? = null
+    internal var recognizedArea: ReceiptDetector.Paper? = null
 
     internal fun takeAnalysis(): TextSample? = analysis.also { analysis = null }
 
@@ -76,11 +78,43 @@ data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean
     }
 }
 
+/** The fast path can encode during recognition. Only ambiguous frames wait for
+ * the OCR and duplicate check before deciding what can safely be discarded. */
+internal suspend fun Scan.automaticPhoto(approval: suspend () -> Unit, debug: CameraDebugLog?): Bitmap {
+    val frame = outline
+    val output = image.cropReceipt(frame?.paper)
+    if (output !== image) {
+        debug?.record("Crop contour ${image.width}x${image.height} -> ${output.width}x${output.height}")
+        return output
+    }
+    if (frame != null && (frame.mask != null || frame.paper != null)) {
+        approval()
+        val crop = frame.confirmedCrop(image.width, image.height, recognizedArea)
+        if (crop != null) {
+            val result = image.renderCrop(crop)
+            if (result !== image) {
+                debug?.record("Crop OCR ${image.width}x${image.height} -> ${result.width}x${result.height}")
+                return result
+            }
+        }
+    }
+    debug?.record("Crop full frame ${image.width}x${image.height} paper=${frame?.paper} mask=${frame?.mask}")
+    return image
+}
+
 /** The caller owns a new bitmap only when the crop succeeds. */
-internal fun Bitmap.cropReceipt(): Bitmap {
-    try {
+internal fun Bitmap.cropReceipt(verified: ReceiptDetector.Paper? = null): Bitmap {
+    val crop = try {
         val sample = DetailSample(this)
-        val crop = receiptCrop(sample.gray, sample.width, sample.height, width, height) ?: return this
+        receiptCrop(sample.gray, sample.width, sample.height, width, height, verified)
+    } catch (_: OutOfMemoryError) {
+        null
+    }
+    return crop?.let { renderCrop(it) } ?: this
+}
+
+private fun Bitmap.renderCrop(crop: ReceiptCrop): Bitmap {
+    try {
         val box = crop.bounds
         if (crop.angle == 0.0) return Bitmap.createBitmap(this, box.left, box.top, box.width, box.height)
         val result = createBitmap(box.width, box.height)
@@ -88,7 +122,7 @@ internal fun Bitmap.cropReceipt(): Bitmap {
         Canvas(result).apply {
             translate(-box.left.toFloat(), -box.top.toFloat())
             rotate(Math.toDegrees(crop.angle).toFloat())
-            drawBitmap(this@cropReceipt, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
+            drawBitmap(this@renderCrop, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
         }
         return result
     } catch (_: OutOfMemoryError) {

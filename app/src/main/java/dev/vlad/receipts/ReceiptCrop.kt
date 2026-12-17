@@ -27,11 +27,12 @@ private fun continuous(samples: IntArray, depth: Int, reverse: Boolean): Boolean
 
 /** Use the printed component, never the text box or the coarse neural mask alone. */
 internal fun receiptCrop(
-    gray: IntArray, w: Int, h: Int, width: Int = w, height: Int = h
+    gray: IntArray, w: Int, h: Int, width: Int = w, height: Int = h, verified: Paper? = null
 ): ReceiptCrop? {
     val detector = ReceiptDetector(allowCurvedGrip = true)
-    val seen = detector.observe(gray, w, h)
-    val sheet = seen.box?.takeIf { seen.printed && !seen.clipped } ?: return null
+    val sheet = verified ?: detector.observe(gray, w, h).let { seen ->
+        seen.box?.takeIf { seen.printed && !seen.clipped }
+    } ?: return null
     val edges = ReceiptCorners.sampleEdges(gray, w, h, sheet, 0) ?: return null
     if (edges.contrast < 14) return null
     val tips = ReceiptCorners.find(edges, w, h, sheet)

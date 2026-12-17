@@ -385,7 +385,7 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
                             archive, lastReceipt,
                             read = { withContext(Dispatchers.Default) { readAutomatic(scan, recognizer.value, debug) } },
                             write = { approval ->
-                                val photo = scan.image.cropReceipt()
+                                val photo = scan.automaticPhoto(approval, debug)
                                 try {
                                     seriesStore.save(photo, active, null, beforePublish = approval)
                                 } finally {

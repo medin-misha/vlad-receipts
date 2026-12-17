@@ -40,6 +40,8 @@ internal fun adaptiveStack(
         composite = null
         if (merged.quality == Quality.CLEAR && merged.score > 0 &&
             (best.quality != Quality.CLEAR || merged.score >= best.score)) {
+            // Donors are registered to the winning JPEG without changing its canvas.
+            merged.outline = best.outline
             best.release()
             return merged
         }
