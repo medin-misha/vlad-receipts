@@ -188,4 +188,34 @@ class RapidCaptureTest {
         assertEquals(CaptureTimings(60, 120, 130, 310, 355, 320, 30, 260, 100, 1020,
             1, true, true, 2), timing.finish(1320))
     }
+
+    @Test fun failedSecondLockIsCaptureTimeEvenWhenNoSecondPhotoArrives() {
+        val timing = CaptureClock()
+        timing.requested(100, false, false)
+        timing.received(260, true)
+        timing.refocused(270, 2770)
+        timing.reading(2800)
+        timing.saving(2900)
+        val result = timing.finish(3000)
+        assertEquals(1, result.photos)
+        assertEquals(2500L, result.refocusing)
+        assertEquals(2670L, result.burst)
+        assertEquals(30L, result.selection)
+    }
+
+    @Test fun refocusingAccumulatesInsideTheBurstWithoutCountingTheExposures() {
+        val timing = CaptureClock()
+        timing.requested(100, false, false)
+        timing.received(200, true)
+        timing.refocused(210, 260)
+        timing.received(350, true)
+        timing.refocused(365, 435)
+        timing.received(550, true)
+        timing.reading(620)
+        timing.saving(710)
+        val result = timing.finish(810)
+        assertEquals(120L, result.refocusing)
+        assertEquals(450L, result.burst)
+        assertEquals(70L, result.selection)
+    }
 }

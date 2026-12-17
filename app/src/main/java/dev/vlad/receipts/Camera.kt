@@ -780,6 +780,9 @@ private fun CaptureModes(
                         timings.exposure, started, timings.burst, timings.selection, timings.reading, timings.saving,
                         timings.photos),
                         fontSize = 14.sp, lineHeight = 20.sp)
+                    timings.refocusing?.let { elapsed ->
+                        Text(stringResource(R.string.timing_refocus, elapsed), fontSize = 14.sp, lineHeight = 20.sp)
+                    }
                     Text(stringResource(R.string.timing_mode, timings.attempts,
                         stringResource(if (timings.reused) R.string.timing_held else R.string.timing_auto),
                         stringResource(if (timings.fixedLight) R.string.timing_held else R.string.timing_auto)),

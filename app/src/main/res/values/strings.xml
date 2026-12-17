@@ -206,6 +206,7 @@
     <string name="timing_ms">%1$d ms</string>
     <string name="timing_unknown">Unavailable</string>
     <string name="timing_steps">From first sight of the receipt\nDetection and motion  %1$d ms\nFocusing  %2$d ms\nLight and final checks  %3$d ms\nFirst exposure at  %4$s\nPhotos taken  %9$d\nCapture  %5$d ms\nFinish selection  %6$d ms\nRead text  %7$d ms\nFinish saving  %8$d ms</string>
+    <string name="timing_refocus">Refocusing (included in Capture)  %1$d ms</string>
     <string name="timing_mode">Focus steps %1$d · Focus %2$s · Light %3$s</string>
     <string name="timing_held">locked</string>
     <string name="timing_auto">auto</string>

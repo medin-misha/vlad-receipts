@@ -48,8 +48,10 @@ internal fun takeAutoBurst(
 
     fun refocus(targets: List<FocusTarget>, index: Int) {
         if (index == targets.size) return done()
+        val started = SystemClock.elapsedRealtime()
         focusReceipt(camera, view, targets[index], hold = true, meterExposure = false) { result ->
             if (!active()) return@focusReceipt
+            timing.refocused(started, SystemClock.elapsedRealtime())
             if (result != FocusResult.SUCCESS) {
                 if (result == FocusResult.UNSUPPORTED) retry() else refocus(targets, index + 1)
                 return@focusReceipt
@@ -93,14 +95,17 @@ internal suspend fun takeFocusSweep(
     }
 
     val received = sweep.capture(automatic, active, progress, focus = { target ->
-        withTimeoutOrNull(2_500) {
-            suspendCancellableCoroutine { continuation ->
+        val started = SystemClock.elapsedRealtime()
+        val result = withTimeoutOrNull(2_500) {
+            suspendCancellableCoroutine<FocusResult> { continuation ->
                 focusReceipt(camera, view, target, hold = true, meterExposure = false,
                     meterSize = sweep.meterSize) {
                     continuation.resume(it)
                 }
             }
         }
+        timing?.refocused(started, SystemClock.elapsedRealtime())
+        result
     }, expose = ::capture)
     if (active() && !received) {
         camera.cameraControl?.cancelFocusAndMetering()

@@ -5,7 +5,7 @@ internal data class CaptureTimings(
     val finding: Long, val focusing: Long, val exposure: Long, val request: Long,
     val firstFrame: Long?, val burst: Long, val selection: Long, val reading: Long,
     val saving: Long, val total: Long, val attempts: Int, val reused: Boolean, val fixedLight: Boolean,
-    val photos: Int
+    val photos: Int, val refocusing: Long? = null
 )
 
 internal class CaptureClock {
@@ -19,6 +19,7 @@ internal class CaptureClock {
     private var save = -1L
     private var attempts = 0
     private var photos = 0
+    private var refocusing: Long? = null
     private var reused = false
     private var fixed = false
 
@@ -53,6 +54,11 @@ internal class CaptureClock {
         burstEnd = now
         if (hasPhoto) photos++
     }
+    fun refocused(start: Long, end: Long) {
+        refocusing = (refocusing ?: 0L) + (end - start)
+        // If AF times out, there is no second JPEG callback to close this interval.
+        burstEnd = end
+    }
     fun reading(now: Long) { read = now }
     fun saving(now: Long) { save = now }
 
@@ -62,6 +68,6 @@ internal class CaptureClock {
         val ready = settled.coerceIn(af, trigger)
         return CaptureTimings(af - begin, ready - af, trigger - ready, trigger - begin,
             first.takeIf { it >= trigger }?.minus(begin), burstEnd - trigger, read - burstEnd,
-            save - read, now - save, now - begin, attempts, reused, fixed, photos)
+            save - read, now - save, now - begin, attempts, reused, fixed, photos, refocusing)
     }
 }
