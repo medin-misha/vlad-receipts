@@ -374,6 +374,7 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
                     scan.takeAnalysis()?.close()
                     screen = Screen.Review(withContext(Dispatchers.Default) { scan.forReview() })
                 } else if (scan.quality != Quality.CLEAR) {
+                    if (scan.quality == Quality.BLURRY) debug?.record("Blur: ${scan.blurSource ?: "detail"}")
                     val hint = if (scan.quality == Quality.BLURRY) R.string.auto_blurry_hint
                         else scan.quality.advice.second
                     captureFailed(true, hint)
@@ -399,6 +400,7 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
                             }
                         )
                     } catch (blur: BlurredText) {
+                        debug?.record("Blur: OCR critical lines")
                         captureFailed(true, R.string.auto_blurry_hint)
                         return@launch
                     } catch (cancelled: CancellationException) {

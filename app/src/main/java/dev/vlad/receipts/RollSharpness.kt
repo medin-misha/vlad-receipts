@@ -3,7 +3,12 @@ package dev.vlad.receipts
 import dev.vlad.receipts.ReceiptDetector.Paper
 import kotlin.math.abs
 
-private data class PrintDetail(val curvature: Double, val strength: Double)
+private data class PrintDetail(val curvature: Double, val strength: Double, val crisp: Boolean) {
+    // A very fine raster in the middle can give twice the curvature of coarser
+    // but well resolved lettering. Require independent evidence of soft edges.
+    fun softComparedTo(curve: Double, power: Double) =
+        curvature < .60 * curve && strength < .70 * power && (!crisp || curvature < .60)
+}
 
 /** Compare the two ends independently with typical print on this same roll.
  * Gray is the existing detail sample. Stay inside the paper, away from its outline. */
@@ -21,6 +26,7 @@ internal fun blurryRollEnd(gray: IntArray, w: Int, h: Int, box: Paper): Boolean 
         val start = maxOf(length / 50, length * band / 21)
         val end = minOf(length - length / 50, length * (band + 1) / 21)
         var count = 0
+        var crisp = 0
         var horizontal = 0L
         var vertical = 0L
         var laplacian = 0L
@@ -29,7 +35,12 @@ internal fun blurryRollEnd(gray: IntArray, w: Int, h: Int, box: Paper): Boolean 
             for (col in inset until width - inset) {
                 val dx = gray[i - 1] - gray[i + 1]
                 val dy = gray[i - w] - gray[i + w]
-                if (maxOf(abs(dx), abs(dy)) >= 16) {
+                val slope = maxOf(abs(dx), abs(dy))
+                if (slope >= 16) {
+                    if (slope >= 42) {
+                        val offset = if (abs(dx) >= abs(dy)) 3 else 3 * w
+                        if (slope * 10 >= abs(gray[i - offset] - gray[i + offset]) * 7) crisp++
+                    }
                     val lap = 4 * gray[i] - gray[i - 1] - gray[i + 1] - gray[i - w] - gray[i + w]
                     horizontal += dx * dx
                     vertical += dy * dy
@@ -43,7 +54,7 @@ internal fun blurryRollEnd(gray: IntArray, w: Int, h: Int, box: Paper): Boolean 
         if (count < maxOf(24, (end - start) * (width - 2 * inset) / 100) ||
             minOf(horizontal, vertical) < .14 * maxOf(horizontal, vertical)) return null
         val energy = (horizontal + vertical).toDouble()
-        return PrintDetail(laplacian / energy, energy / count)
+        return PrintDetail(laplacian / energy, energy / count, crisp * 5 >= count)
     }
 
     val middle = (7..13).mapNotNull(::detail)
@@ -54,7 +65,7 @@ internal fun blurryRollEnd(gray: IntArray, w: Int, h: Int, box: Paper): Boolean 
     // Low contrast alone is common on thermal paper. Require spread-out edges too.
     fun soft(bands: IntRange) = bands.count {
         val sample = detail(it) ?: return@count false
-        sample.curvature < .60 * curvature && sample.strength < .70 * strength
+        sample.softComparedTo(curvature, strength)
     } >= 2
     return soft(0..6) || soft(14..20)
 }

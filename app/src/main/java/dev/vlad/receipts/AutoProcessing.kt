@@ -106,6 +106,12 @@ internal fun automaticScan(
     return try {
         val zones = zoneQuality(text.gray(), focus, area?.scaleOut(w, h, text.color.width, text.color.height))
         val scan = Scan(image, if (zones.blurry) Quality.BLURRY else quality, true, zones.score)
+        scan.blurSource = when {
+            base == Quality.BLURRY -> "detail"
+            quality == Quality.BLURRY -> "roll end"
+            zones.blurry -> "text zones"
+            else -> null
+        }
         scan.refocus = focus?.target()
         if (retainAnalysis && scan.quality == Quality.CLEAR) {
             scan.detail = detail

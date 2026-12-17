@@ -50,6 +50,20 @@ class RollSharpnessTest {
         }
     }
 
+    @Test fun fineCentralRasterDoesNotMakeCrispLighterHeaderLookOutOfFocus() {
+        val frame = change(80..979) { _, i ->
+            val x = i % w
+            val y = i / w
+            if (y < 310) {
+                if (x % 10 < 4 && y % 20 < 9) 140 else 220
+            } else {
+                if (x % 4 == 0 && y % 6 < 3) 36 else 230
+            }
+        }
+        assertFalse(blurryRollEnd(frame, w, h, box))
+        assertTrue(blurryRollEnd(blurred(80..309), w, h, box))
+    }
+
     @Test fun blankMarginBarcodeOrFaintButCrispPrintDoNotForceARetry() {
         val header = 80..304
         for (frame in listOf(page(), change(header) { _, _ -> 228 },
