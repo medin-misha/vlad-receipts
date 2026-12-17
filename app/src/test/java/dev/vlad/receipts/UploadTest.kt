@@ -9,25 +9,33 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.RandomAccessFile
 import java.util.UUID
 
 class UploadTest {
     @get:Rule val folder = TemporaryFolder()
-    private val queue get() = Outbox(folder.root)
+    private val credentials = Credentials("ctl_dev_example", "test-id", "test-secret")
+    private val queue get() = Outbox(folder.root, "account", UploadEncryption.from(credentials))
     private val client = ServerClient(12, "Sample", "0123", "ABC")
     private val server = MockWebServer()
-    private val api = IngestApi(Credentials("ctl_dev_example", "test-id", "test-secret"), server.url("/v1/"))
+    private val api = IngestApi(credentials, server.url("/v1/"))
     private val serverId = UUID.randomUUID().toString()
 
     @After fun close() = server.shutdown()
 
     private fun create(count: Int, bytes: Long = 8, note: String = "účtenka", recipient: ServerClient = client) =
-        queue.prepare("account", recipient, DocumentKind.Invoice, note) { dir ->
+        queue.prepare(recipient, DocumentKind.Invoice, note) { dir ->
             (1..count).map {
-                val file = File(dir, "part-$it")
-                RandomAccessFile(file, "rw").use { stream -> stream.setLength(bytes) }
-                UploadFile(file.name, "scan-$it.jpg", "image/jpeg", file.length())
+                val path = "part-$it"
+                dir.write(path) { stream ->
+                    val buffer = ByteArray(65536)
+                    var left = bytes
+                    while (left > 0) {
+                        val n = minOf(left, buffer.size.toLong()).toInt()
+                        stream.write(buffer, 0, n)
+                        left -= n
+                    }
+                }
+                UploadFile(path, "scan-$it.jpg", "image/jpeg", bytes)
             }
         }
 
@@ -64,11 +72,11 @@ class UploadTest {
 
     @Test fun retryRequiresTheOriginalClient() {
         val batch = create(1).single()
-        assertFalse(batch.canRetryFor(client))
+        assertFalse(batch.canRetryFor("account", client))
         val failed = batch.copy(stopped = true)
-        assertTrue(failed.canRetryFor(client.copy(name = "Renamed")))
-        assertFalse(failed.canRetryFor(client.copy(id = 10)))
-        assertFalse(failed.canRetryFor(client.copy(ic = "9999")))
+        assertTrue(failed.canRetryFor("account", client.copy(name = "Renamed")))
+        assertFalse(failed.canRetryFor("account", client.copy(id = 10)))
+        assertFalse(failed.canRetryFor("account", client.copy(ic = "9999")))
     }
 
     @Test fun replayAfterErrorAndRestart() {
@@ -96,9 +104,9 @@ class UploadTest {
         assertEquals(body, two.body.readUtf8())
         assertEquals(2, Regex("name=\"files\"").findAll(body).count())
         for (text in listOf("clientBatchId", batch.id, "received", "účtenka")) assertTrue(body.contains(text))
-        assertTrue(stored.files.all { File(dir, it.path).exists() })
+        assertTrue(stored.files.all { File(dir.dir, it.path).exists() })
         queue.replace(stored, listOf(stored.copy(result = report)))
-        assertTrue(stored.files.none { File(dir, it.path).exists() })
+        assertTrue(stored.files.none { File(dir.dir, it.path).exists() })
         assertEquals(report, queue.all().single().result)
     }
 
@@ -108,7 +116,7 @@ class UploadTest {
         listOf("{}", """{"batchId":"$serverId","clientBatchId":"wrong"}""").forEach {
             server.enqueue(MockResponse().setBody(it))
             assertThrows(ApiFailure::class.java) { api.upload(batch, dir) }
-            assertTrue(File(dir, batch.files.single().path).exists())
+            assertTrue(File(dir.dir, batch.files.single().path).exists())
         }
         server.enqueue(MockResponse().setResponseCode(201).setBody("""{"batchId":"$serverId"}"""))
         assertEquals(serverId, api.upload(batch, dir).id)

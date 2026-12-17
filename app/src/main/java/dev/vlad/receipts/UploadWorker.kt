@@ -7,10 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.util.concurrent.TimeUnit
-
-internal fun Context.outbox() = Outbox(File(noBackupFilesDir, "uploads"))
 
 internal fun Context.schedule(batch: PendingBatch, followUp: Boolean = false) {
     val request = OneTimeWorkRequestBuilder<UploadWorker>()
@@ -23,7 +20,8 @@ internal fun Context.schedule(batch: PendingBatch, followUp: Boolean = false) {
 }
 
 internal fun Context.resumeUploads() {
-    outbox().all().filter { it.result == null && !it.stopped }.forEach { schedule(it) }
+    val store = ServerStore(this)
+    store.outbox(store.account ?: return).all().filter { it.result == null && !it.stopped }.forEach { schedule(it) }
 }
 
 class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -43,7 +41,9 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     }
 
     private fun deliver(context: Context): Result {
-        val queue = context.outbox()
+        val store = ServerStore(context)
+        val session = store.account ?: return Result.success()
+        val queue = store.outbox(session)
         val group = checkNotNull(inputData.getString("group"))
         val id = checkNotNull(inputData.getString("id"))
         val batch = queue.find(group, id)
@@ -57,7 +57,6 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             context.schedule(batch, followUp = true)
             return Result.success()
         }
-        val store = ServerStore(context)
         val report = try {
             store.api(batch.account).upload(batch, queue.directory(batch))
         } catch (e: Exception) {

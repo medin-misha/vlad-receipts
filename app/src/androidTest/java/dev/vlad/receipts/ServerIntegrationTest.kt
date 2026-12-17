@@ -18,6 +18,7 @@ class ServerIntegrationTest {
     @Test fun encryptedCredentialsAndRotation() {
         val name = "test-${UUID.randomUUID()}"
         val isolated = object : ContextWrapper(app) {
+            override fun getNoBackupFilesDir() = File(app.cacheDir, name)
             override fun getSharedPreferences(key: String, mode: Int) = app.getSharedPreferences(name, mode)
         }
         try {
@@ -33,12 +34,24 @@ class ServerIntegrationTest {
             val client = ServerClient(12, "Example", "00012", "EX")
             store.cacheClients(first, listOf(client))
             store.selectedClientId = client.id
+            val batch = store.outbox(first).prepare(client, DocumentKind.Receipt, "sample note") { dir ->
+                dir.write("part-0") { it.write(byteArrayOf(1, 2, 3)) }
+                listOf(UploadFile("part-0", "test.jpg", "image/jpeg", 3))
+            }.single()
+            assertEquals(batch, ServerStore(isolated).outbox(first).all().single())
             store.save(Credentials("ctl_dev_new", "new-id", "new-secret"))
             assertEquals(0L, store.selectedClientId)
             assertTrue(store.cached().isEmpty())
             assertThrows(ApiFailure::class.java) { store.cacheClients(first, listOf(client)) }
             assertThrows(ApiFailure::class.java) { store.api(first) }
+            assertThrows(ApiFailure::class.java) { store.outbox(first) }
+            assertTrue(store.outbox(checkNotNull(store.account)).all().isEmpty())
+            store.save(auth)
+            val restored = store.outbox(checkNotNull(store.account)).all().single()
+            assertEquals(batch.id, restored.id)
+            assertTrue(restored.stopped)
         } finally {
+            isolated.noBackupFilesDir.deleteRecursively()
             app.deleteSharedPreferences(name)
         }
     }
@@ -46,6 +59,7 @@ class ServerIntegrationTest {
     @Test fun serverSelectionSurvivesRestartAndClearsWhenAccessIsLost() {
         val name = "test-${UUID.randomUUID()}"
         val isolated = object : ContextWrapper(app) {
+            override fun getNoBackupFilesDir() = File(app.cacheDir, name)
             override fun getSharedPreferences(key: String, mode: Int) = app.getSharedPreferences(name, mode)
         }
         try {
@@ -79,16 +93,21 @@ class ServerIntegrationTest {
                 image.recycle()
                 SourceFile(Uri.fromFile(file), file.name, "image/jpeg", joinPrevious = index == 1)
             }
-            val files = app.contentResolver.stage(dir, pages)
+            val encrypted = UploadDirectory(dir, UploadEncryption.from(Credentials("ctl_dev_sample", "id", "secret")))
+            val files = app.contentResolver.stage(encrypted, pages)
             assertEquals(listOf("application/pdf", "image/jpeg"), files.map { it.type })
-            val pdf = ParcelFileDescriptor.open(File(dir, files.first().path), ParcelFileDescriptor.MODE_READ_ONLY)
+            val decoded = File(dir, "preview.pdf")
+            encrypted.read(files.first().path) { input -> decoded.outputStream().use { input.copyTo(it) } }
+            val pdf = ParcelFileDescriptor.open(decoded, ParcelFileDescriptor.MODE_READ_ONLY)
             PdfRenderer(pdf).use { renderer ->
                 assertEquals(2, renderer.pageCount)
                 val first = renderer.openPage(0).use { it.width }
                 val second = renderer.openPage(1).use { it.width }
                 assertTrue(first < second)
             }
-            assertTrue(File(dir, "page-2.jpg").readBytes().contentEquals(File(dir, files.last().path).readBytes()))
+            val original = File(dir, "page-2.jpg").readBytes()
+            assertFalse(original.contentEquals(File(dir, files.last().path).readBytes()))
+            assertArrayEquals(original, encrypted.read(files.last().path) { it.readBytes() })
         } finally {
             dir.deleteRecursively()
         }

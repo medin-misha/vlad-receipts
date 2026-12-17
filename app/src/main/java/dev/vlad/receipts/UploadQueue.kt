@@ -143,7 +143,7 @@ private fun BatchCard(name: String, date: String, batch: PendingBatch?, report: 
             }
             if (batch != null && batch.error.isNotBlank()) Text(batch.error, color = MaterialTheme.colorScheme.error)
             val selected = server.selected
-            if (selected != null && batch?.canRetryFor(selected) == true) {
+            if (selected != null && batch != null && server.canRetry(batch, selected)) {
                 TextButton({ server.retry(batch) }, enabled = !server.preparing) {
                     Text(stringResource(R.string.api_retry_client, selected.name))
                 }

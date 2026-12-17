@@ -219,7 +219,7 @@
     <string name="api_id">CF-Access-Client-Id</string>
     <string name="api_secret">CF-Access-Client-Secret</string>
     <string name="api_setup">Create a device token in Settings → Mobile apps in your accounting app. Enter it with both Cloudflare service credentials.</string>
-    <string name="api_replace">Credentials are saved. Enter all three values to replace them. You will need to confirm any unsent batches again.</string>
+    <string name="api_replace">Changing any credential locks the local upload history and queued files. To unlock them, enter all three original values. Pending uploads will need your confirmation.</string>
     <string name="api_prefix">The device token must start with ctl_dev_.</string>
     <string name="api_search">Name, IČ or abbreviation</string>
     <string name="api_no_clients">No clients available for this device. Check access or pull down to refresh.</string>
@@ -232,7 +232,7 @@
     <string name="api_limit">Rate limit reached. Please wait before retrying.</string>
     <string name="api_error">The server could not complete the request.</string>
     <string name="api_response">Unexpected server response.</string>
-    <string name="api_changed">Credentials changed. Confirm the client before retrying.</string>
+    <string name="api_changed">Credentials changed. Restore the original credentials to access this batch.</string>
     <string name="api_storage">Could not access encrypted credentials. Enter them again.</string>
     <string name="api_offline">Cannot reach the server. Saved data is still available.</string>
 

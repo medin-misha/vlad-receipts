@@ -31,16 +31,18 @@ internal class ServerModel(private val app: Application, private val scope: Coro
     var kind by mutableStateOf(DocumentKind.Receipt)
     var note by mutableStateOf("")
     var sendError by mutableStateOf<ApiFailure?>(null)
-    var queue by mutableStateOf<List<PendingBatch>>(emptyList())
-        private set
+    private var loadedQueue by mutableStateOf<List<PendingBatch>>(emptyList())
+    val queue get() = loadedQueue.takeIf { it.firstOrNull()?.account == store.account }.orEmpty()
     var preparing by mutableStateOf(false)
         private set
 
     init {
         scope.launch {
             Outbox.changes.collectLatest {
+                val session = store.account
                 try {
-                    queue = withContext(Dispatchers.IO) { app.outbox().all() }
+                    val rows = withContext(Dispatchers.IO) { session?.let { store.outbox(it).all() }.orEmpty() }
+                    if (session == store.account) loadedQueue = rows
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -118,7 +120,7 @@ internal class ServerModel(private val app: Application, private val scope: Coro
         val message = note
         prepare {
             val parts = withContext(Dispatchers.IO) {
-                app.outbox().prepare(account, client.identity(), type, message) { app.contentResolver.stage(it, files) }
+                store.outbox(account).prepare(client.identity(), type, message) { app.contentResolver.stage(it, files) }
             }
             sources = emptyList()
             note = ""
@@ -141,9 +143,11 @@ internal class ServerModel(private val app: Application, private val scope: Coro
     }
 
     suspend fun status(client: Long, id: String, local: PendingBatch?): BatchReport = withContext(Dispatchers.IO) {
-        val report = store.api(checkNotNull(store.account)).status(client, id)
+        val session = checkNotNull(store.account)
+        if (local != null && local.account != session) throw ApiFailure(R.string.api_changed)
+        val report = store.api(session).status(client, id)
         if (local != null && local.result != report) {
-            val outbox = app.outbox()
+            val outbox = store.outbox(session)
             val current = outbox.find(local.group, local.id)
             if (current?.result?.id == id && current.result != report) {
                 outbox.replace(current, listOf(current.copy(result = report)))
@@ -152,13 +156,15 @@ internal class ServerModel(private val app: Application, private val scope: Coro
         report
     }
 
+    fun canRetry(batch: PendingBatch, client: ServerClient) = batch.canRetryFor(store.account, client)
+
     fun retry(batch: PendingBatch) {
         val client = selected ?: return
         val account = store.account ?: return
-        if (!batch.canRetryFor(client) || client !in clients) return
+        if (!batch.canRetryFor(account, client) || client !in clients) return
         prepare {
-            val next = batch.copy(account = account, client = client.identity(), stopped = false, error = "", retryAt = 0)
-            withContext(Dispatchers.IO) { app.outbox().replace(batch, listOf(next)) }
+            val next = batch.copy(stopped = false, error = "", retryAt = 0)
+            withContext(Dispatchers.IO) { store.outbox(account).replace(batch, listOf(next)) }
             schedule(listOf(next), retry = true)
         }
     }
@@ -206,6 +212,15 @@ internal class ServerModel(private val app: Application, private val scope: Coro
         scope.launch {
             sync?.cancelAndJoin()
             try {
+                val replacing = configured
+                loadedQueue = emptyList()
+                if (replacing) {
+                    sources = emptyList()
+                    scans = false
+                    note = ""
+                    kind = DocumentKind.Receipt
+                    sendError = null
+                }
                 withContext(Dispatchers.IO) { store.save(credentials) }
                 update(emptyList())
                 failure = null

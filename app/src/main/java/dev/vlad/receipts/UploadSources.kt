@@ -6,10 +6,9 @@ import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.provider.OpenableColumns
-import java.io.File
 import java.io.FilterOutputStream
 import java.io.OutputStream
-import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
 
 internal data class SourceFile(val uri: Uri, val name: String, val type: String, val joinPrevious: Boolean = false)
 
@@ -41,20 +40,34 @@ private class BoundedOutput(output: OutputStream) : FilterOutputStream(output) {
     }
 }
 
-private fun File.checkArchive() {
-    ZipFile(this).use { zip ->
-        val files = zip.entries().asSequence().filterNot { it.isDirectory }
+// Inspect the decrypted stream without creating a plaintext ZIP on disk.
+internal fun UploadDirectory.checkArchive(path: String) = read(path) { input ->
+    ZipInputStream(input.buffered()).use { zip ->
         var count = 0
-        files.forEach {
-            if (++count > COUNT_LIMIT || it.size !in 1..FILE_LIMIT) throw ApiFailure(R.string.api_size)
-            if (it.name.substringAfterLast('.').lowercase() !in setOf("jpg", "jpeg", "png", "pdf"))
-                throw ApiFailure(R.string.api_unsupported)
+        var total = 0L
+        val buffer = ByteArray(16384)
+        while (true) {
+            val entry = zip.nextEntry ?: break
+            if (!entry.isDirectory) {
+                if (++count > COUNT_LIMIT) throw ApiFailure(R.string.api_size)
+                if (entry.name.substringAfterLast('.').lowercase() !in setOf("jpg", "jpeg", "png", "pdf"))
+                    throw ApiFailure(R.string.api_unsupported)
+            }
+            var size = 0L
+            while (true) {
+                val n = zip.read(buffer)
+                if (n < 0) break
+                size += n
+                total += n
+                if (size > FILE_LIMIT || total > REQUEST_LIMIT) throw ApiFailure(R.string.api_size)
+            }
+            if (!entry.isDirectory && size == 0L) throw ApiFailure(R.string.api_size)
         }
         if (count == 0) throw ApiFailure(R.string.api_unsupported)
     }
 }
 
-internal fun ContentResolver.stage(dir: File, sources: List<SourceFile>): List<UploadFile> {
+internal fun ContentResolver.stage(dir: UploadDirectory, sources: List<SourceFile>): List<UploadFile> {
     val groups = mutableListOf<MutableList<SourceFile>>()
     sources.forEach {
         if (!it.joinPrevious) groups.add(mutableListOf())
@@ -62,7 +75,7 @@ internal fun ContentResolver.stage(dir: File, sources: List<SourceFile>): List<U
     }
     return groups.mapIndexed { index, pages ->
         val source = pages.first()
-        val file = File(dir, "part-$index")
+        val path = "part-$index"
         val type = when {
             pages.size > 1 -> "application/pdf"
             source.type in setOf("image/heic", "image/heif") -> "image/jpeg"
@@ -72,7 +85,8 @@ internal fun ContentResolver.stage(dir: File, sources: List<SourceFile>): List<U
             .take(120).ifBlank { "document" }
         val extension = supportedTypes.entries.first { it.value == type }.key
         val name = "${index + 1}-$stem.$extension"
-        file.outputStream().use { stream ->
+        var size = 0L
+        dir.write(path) { stream ->
             val output = BoundedOutput(stream.buffered())
             when {
                 pages.size > 1 -> {
@@ -100,9 +114,9 @@ internal fun ContentResolver.stage(dir: File, sources: List<SourceFile>): List<U
                 else -> checkNotNull(openInputStream(source.uri)).use { it.copyTo(output) }
             }
             output.flush()
-            stream.fd.sync()
+            size = output.size
         }
-        if (type == "application/zip") file.checkArchive()
-        UploadFile(file.name, name, type, file.length())
+        if (type == "application/zip") dir.checkArchive(path)
+        UploadFile(path, name, type, size)
     }
 }

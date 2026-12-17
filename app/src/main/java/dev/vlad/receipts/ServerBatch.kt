@@ -1,10 +1,7 @@
 package dev.vlad.receipts
 
 import com.google.gson.JsonObject
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
-import okhttp3.RequestBody.Companion.asRequestBody
-import java.io.File
 import java.util.UUID
 
 internal const val FILE_LIMIT = 50_000_000L
@@ -28,20 +25,19 @@ internal data class PendingBatch(
     val result: BatchReport? = null
 ) {
     // All parts use a stable boundary so replaying a request also preserves its bytes.
-    fun body(dir: File): MultipartBody {
+    fun body(dir: UploadDirectory): MultipartBody {
         val form = MultipartBody.Builder(id).setType(MultipartBody.FORM)
             .addFormDataPart("kind", kind.value).addFormDataPart("clientBatchId", id)
         if (note.isNotBlank()) form.addFormDataPart("note", note)
         files.forEach {
-            val file = File(dir, it.path)
-            if (!file.isFile || file.length() != it.size) throw ApiFailure(R.string.api_file_missing)
-            form.addFormDataPart("files", it.name, file.asRequestBody(it.type.toMediaType()))
+            form.addFormDataPart("files", it.name, dir.body(it))
         }
         return form.build()
     }
 
-    fun canRetryFor(target: ServerClient) = stopped && result == null && client.id == target.id &&
-        (client.ic.isBlank() || client.ic == target.ic)
+    fun canRetryFor(session: String?, target: ServerClient) = account == session &&
+        stopped && result == null && client.id == target.id &&
+        (if (client.ic.isBlank()) client.name == target.name else client.ic == target.ic)
 
     fun split(): List<PendingBatch> {
         require(files.size > 1)
@@ -50,7 +46,7 @@ internal data class PendingBatch(
         }
     }
 
-    fun partition(dir: File): List<PendingBatch> {
+    fun partition(dir: UploadDirectory): List<PendingBatch> {
         require(files.isNotEmpty() && note.codePointCount(0, note.length) <= 500)
         val result = mutableListOf<PendingBatch>()
         // Count multipart headers, UTF-8 filenames, note and delimiters as well as payloads.
@@ -119,7 +115,7 @@ internal fun IngestApi.report(obj: JsonObject, client: Long): BatchReport {
         BatchOutcomes(total("created"), total("duplicates"), total("rejected")))
 }
 
-internal fun IngestApi.upload(batch: PendingBatch, dir: File): BatchReport {
+internal fun IngestApi.upload(batch: PendingBatch, dir: UploadDirectory): BatchReport {
     val body = batch.body(dir)
     require(batch.files.size in 1..COUNT_LIMIT && body.contentLength() <= REQUEST_LIMIT)
     val json = request("clients/${batch.client.id}/batches", body, batch.id).asJsonObject

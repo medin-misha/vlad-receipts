@@ -8,6 +8,7 @@ import androidx.core.content.edit
 import com.google.gson.Gson
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import java.io.File
 import java.security.KeyStore
 import java.util.UUID
 import javax.crypto.Cipher
@@ -16,6 +17,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 internal class ServerStore(context: Context) {
+    private val base = context.noBackupFilesDir
     private val prefs = context.getSharedPreferences("ingest", Context.MODE_PRIVATE)
     private val gson = Gson()
     val account: String? get() = prefs.getString("account", null)
@@ -34,19 +36,15 @@ internal class ServerStore(context: Context) {
         }.generateKey()
     }
 
-    fun save(credentials: Credentials) = synchronized(lock) {
-        require(credentials.valid())
+    private fun seal(input: ByteArray): ByteArray {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
-        val bytes = cipher.iv + cipher.doFinal(gson.toJson(credentials).toByteArray())
-        check(prefs.edit().putString("auth", Base64.encodeToString(bytes, Base64.NO_WRAP))
-            .putString("account", UUID.randomUUID().toString())
-            .remove("clients").remove("selectedClientId").commit())
+        return cipher.iv + cipher.doFinal(input)
     }
 
-    fun api(expected: String): IngestApi = synchronized(lock) {
+    private fun credentials(expected: String): Credentials = synchronized(lock) {
         if (expected != account) throw ApiFailure(R.string.api_changed)
-        val credentials = try {
+        try {
             val bytes = Base64.decode(prefs.getString("auth", null), Base64.NO_WRAP)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12))
@@ -54,7 +52,35 @@ internal class ServerStore(context: Context) {
         } catch (_: Exception) {
             throw ApiFailure(R.string.api_storage)
         }
-        IngestApi(credentials, reserve = { upload ->
+    }
+
+    private fun queue(id: String) = Outbox(File(base, "uploads-v2"), id, UploadEncryption.from(credentials(id)))
+
+    fun outbox(expected: String): Outbox = synchronized(migrationLock) {
+        val current = queue(expected)
+        migrateUploads(base, expected, current, ::seal)
+        current
+    }
+
+    fun save(credentials: Credentials) = synchronized(migrationLock) {
+        require(credentials.valid())
+        if (File(base, "uploads").exists()) {
+            val old = account
+            val previous = try { old?.let(::queue) } catch (_: ApiFailure) { null }
+            migrateUploads(base, old.takeIf { previous != null }, previous, ::seal)
+        }
+        synchronized(lock) {
+            val bytes = seal(gson.toJson(credentials).toByteArray())
+            check(prefs.edit().putString("auth", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                .putString("account", UUID.randomUUID().toString())
+                .remove("clients").remove("selectedClientId").commit())
+        }
+        Outbox.changes.update { it + 1 }
+    }
+
+    fun api(expected: String): IngestApi {
+        val credentials = credentials(expected)
+        return IngestApi(credentials, reserve = { upload ->
             synchronized(lock) {
                 if (account != expected) throw ApiFailure(R.string.api_changed)
                 window {
@@ -93,6 +119,7 @@ internal class ServerStore(context: Context) {
 
     companion object {
         private val lock = Any()
+        private val migrationLock = Any()
         val clientChanges = MutableStateFlow(0L)
     }
 }
