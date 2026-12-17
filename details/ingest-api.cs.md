@@ -6,7 +6,7 @@
 
 Dobrý den, prosíme o zprovoznění příjmu účtenek a přijatých faktur z Androidu do účetní aplikace. Mobilní část je připravená a otestovaná proti simulovanému API. Prosíme o kontrolu níže uvedeného kontraktu, doplnění chybějících funkcí na backendu a zpřístupnění testovacího prostředí. Pokud se vaše API liší, pošlete nám prosím příklad skutečné odpovědi bez citlivých údajů.
 
-Přímé odeslání přes API má fungovat bez e-mailu a ručního nahrávání. **Odeslání přes Gmail zůstává samostatnou volbou v telefonu.** Backend pro něj nemusí nic implementovat.
+Aplikace odesílá dokumenty pouze přes API. Příjemce určuje ID klienta ze seznamu `GET /clients`.
 
 ## Co prosíme připravit
 
@@ -21,7 +21,7 @@ Cesty v tabulce navazují na základní adresu v záhlaví. Všechny požadavky 
 
 | Operace | Očekávané chování |
 |---|---|
-| [`GET /clients`](#b-seznam-klientů) | `200` a objekt s polem `clients`, které obsahuje všechny dostupné klienty. Každý má jedinečné kladné celočíselné `id` a neprázdné `name`. IČ a DIČ posílejte jako řetězce kvůli počátečním nulám. Poskytovatel schránky je `microsoft` nebo `imap`. Prázdný seznam je `{"clients":[]}`. |
+| [`GET /clients`](#b-seznam-klientů) | `200` a objekt s polem `clients`, které obsahuje všechny dostupné klienty. Každý má jedinečné kladné celočíselné `id` a neprázdné `name`. IČ a DIČ posílejte jako řetězce kvůli počátečním nulám. Aplikace ignoruje pole `mailboxes` a `emails`. Prázdný seznam je `{"clients":[]}`. |
 | [`POST /clients/{id}/batches`](#c-odeslání-dávky) | Přijme `multipart/form-data`. Po bezpečném uložení vrátí `201`, při opakování `200` s `replayed: true`. V obou případech vrátí [výsledek celé dávky](#d-výsledek-příjmu) včetně `batchId` a výsledku každého souboru. |
 | [`GET /batches/{batchId}`](#e-stav-dávky) | `200` a detail stejné dávky včetně výsledků příjmu, aktuálních stavů, částí rozdělených PDF, `summary` a `finished`. V cestě je UUID přidělené serverem. |
 | [`GET /clients/{id}/batches?limit=20`](#f-historie-dávek) | `200` a nejvýše 20 posledních dávek klienta od nejnovější. Navrhujeme objekt s polem `batches`. Android umí přečíst také samotné pole. |
@@ -133,17 +133,7 @@ Accept: application/json
       "name": "Ukázková firma s.r.o.",
       "ic": "00123456",
       "dic": "CZ00123456",
-      "abbreviation": "UKF",
-      "mailboxes": [
-        {
-          "id": 1,
-          "label": "Účetnictví",
-          "provider": "imap",
-          "address": "doklady@example.test",
-          "enabled": true
-        }
-      ],
-      "emails": ["doklady@example.test"]
+      "abbreviation": "UKF"
     }
   ]
 }

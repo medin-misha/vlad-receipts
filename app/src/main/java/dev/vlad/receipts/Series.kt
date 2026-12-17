@@ -10,7 +10,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -77,11 +76,6 @@ fun SeriesDetailScreen(model: ReceiptsModel, id: String) {
         }
         return
     }
-    var mailing by rememberSaveable(id) { mutableStateOf(false) }
-    if (mailing) {
-        BatchMailScreen(series) { mailing = false }
-        return
-    }
     var rename by remember(id) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Header(stringResource(R.string.batch), model::back) {
@@ -108,7 +102,6 @@ fun SeriesDetailScreen(model: ReceiptsModel, id: String) {
                 }
             }
             Secondary(stringResource(R.string.api_send), { model.server.open(series.items.map { it.receipt }) }, Symbol.Upload)
-            Secondary(stringResource(R.string.send_gmail), { mailing = true }, Symbol.Mail)
             Primary(stringResource(R.string.continue_batch), Symbol.Scan) { model.resumeSeries(series) }
             Spacer(Modifier.height(14.dp))
         }

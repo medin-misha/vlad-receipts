@@ -46,7 +46,6 @@ private val Receipt.dateTime get() = Instant.ofEpochMilli(timestamp).atZone(Zone
 @Composable
 fun Home(model: ReceiptsModel, choosePhoto: () -> Unit) {
     var showInfo by remember { mutableStateOf(false) }
-    val store = rememberClientStore()
     Column(Modifier.fillMaxSize().padding(horizontal = 22.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -58,30 +57,17 @@ fun Home(model: ReceiptsModel, choosePhoto: () -> Unit) {
         val showSeries = model.screen == Screen.SeriesList
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)
             .background(Leaf, RoundedCornerShape(18.dp)).padding(4.dp).selectableGroup()) {
-            listOf(Screen.Home to R.string.all_receipts, Screen.SeriesList to R.string.batches,
-                Screen.Clients to R.string.clients).forEach { (tab, label) ->
+            listOf(Screen.Home to R.string.all_receipts, Screen.SeriesList to R.string.batches).forEach { (tab, label) ->
                 val selected = model.screen == tab
                 Box(Modifier.weight(1f).clip(RoundedCornerShape(15.dp))
                     .background(if (selected) Pine else Color.Transparent)
                     .selectable(selected, role = Role.Tab) {
-                        when (tab) {
-                            Screen.SeriesList -> model.showSeries()
-                            Screen.Clients -> model.showClients()
-                            else -> model.back()
-                        }
+                        if (tab == Screen.SeriesList) model.showSeries() else model.back()
                     }.heightIn(min = 46.dp), contentAlignment = Alignment.Center) {
                     Text(stringResource(label), textAlign = TextAlign.Center, fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold, color = if (selected) Color.White else Pine)
                 }
             }
-        }
-        if (model.screen == Screen.Clients) {
-            ClientsTab(store)
-            Spacer(Modifier.height(10.dp))
-            return@Column
-        }
-        ClientPicker(store, store.directory.selected) { client ->
-            store.update(store.directory.select(client.id))
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             val receipts = model.receipts

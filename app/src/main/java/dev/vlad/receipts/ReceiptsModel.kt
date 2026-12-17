@@ -30,7 +30,6 @@ import kotlinx.coroutines.withContext
 sealed interface Screen {
     data object Home : Screen
     data object SeriesList : Screen
-    data object Clients : Screen
     data class SeriesDetail(val id: String) : Screen
     data object Camera : Screen
     data class Review(val scan: Scan) : Screen
@@ -147,8 +146,6 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun showSeries() { screen = Screen.SeriesList }
-
-    fun showClients() { screen = Screen.Clients }
 
     fun showSeries(series: ReceiptSeries) { screen = Screen.SeriesDetail(series.id) }
 
