@@ -5,6 +5,7 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Environment
@@ -13,13 +14,17 @@ import android.provider.MediaStore.MediaColumns
 import androidx.core.graphics.createBitmap
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
-import kotlin.math.max
 import kotlin.math.roundToInt
 
-data class Receipt(val uri: Uri, val name: String, val timestamp: Long, val bytes: Long)
+data class Receipt(val uri: Uri, val name: String, val timestamp: Long, val bytes: Long, val mimeType: String) {
+    val isPhoto get() = mimeType == JPEG
+}
+
+private const val JPEG = "image/jpeg"
+private const val PDF = "application/pdf"
 
 /** Raster dimensions for the viewer. PDF page dimensions are in points. */
-internal fun pdfPreviewSize(width: Int, height: Int, heapBytes: Long): Pair<Int, Int> {
+internal fun previewSize(width: Int, height: Int, heapBytes: Long): Pair<Int, Int> {
     require(width > 0 && height > 0 && heapBytes > 0)
     val aspect = minOf(width, height).toDouble() / maxOf(width, height)
     fun shortSide(longSide: Int) = (longSide * aspect).roundToInt().coerceAtLeast(1)
@@ -47,19 +52,20 @@ class ReceiptStore(private val resolver: ContentResolver) {
     fun list(): List<Receipt> {
         val fields = arrayOf(
             MediaColumns._ID, MediaColumns.DISPLAY_NAME,
-            MediaColumns.DATE_ADDED, MediaColumns.SIZE
+            MediaColumns.DATE_ADDED, MediaColumns.SIZE, MediaColumns.MIME_TYPE
         )
-        val where = "${MediaColumns.RELATIVE_PATH} IN (?, ?) AND ${MediaColumns.MIME_TYPE} = ? " +
+        val where = "((${MediaColumns.RELATIVE_PATH} = ? AND ${MediaColumns.MIME_TYPE} IN (?, ?)) " +
+            "OR (${MediaColumns.RELATIVE_PATH} = ? AND ${MediaColumns.MIME_TYPE} = ?)) " +
             "AND ${MediaColumns.IS_PENDING} = 0"
         return checkNotNull(resolver.query(
-            collection, fields, where, arrayOf(folder, legacyFolder, "application/pdf"),
+            collection, fields, where, arrayOf(folder, JPEG, PDF, legacyFolder, PDF),
             "${MediaColumns.DATE_ADDED} DESC, ${MediaColumns._ID} DESC"
         )).use { cursor ->
             buildList {
                 while (cursor.moveToNext()) {
                     add(Receipt(
                         ContentUris.withAppendedId(collection, cursor.getLong(0)),
-                        cursor.getString(1), cursor.getLong(2) * 1000, cursor.getLong(3)
+                        cursor.getString(1), cursor.getLong(2) * 1000, cursor.getLong(3), cursor.getString(4)
                     ))
                 }
             }
@@ -67,20 +73,19 @@ class ReceiptStore(private val resolver: ContentResolver) {
     }
 
     suspend fun save(
-        bitmap: Bitmap, automatic: Boolean = false, beforePublish: suspend () -> Unit = {},
+        bitmap: Bitmap, beforePublish: suspend () -> Unit = {},
         onPublished: (Uri) -> Unit = {}
     ): Uri {
         val values = ContentValues().apply {
-            put(MediaColumns.DISPLAY_NAME, "Receipt_${LocalDateTime.now().format(stamp)}.pdf")
-            put(MediaColumns.MIME_TYPE, "application/pdf")
+            put(MediaColumns.DISPLAY_NAME, "Receipt_${LocalDateTime.now().format(stamp)}.jpg")
+            put(MediaColumns.MIME_TYPE, JPEG)
             put(MediaColumns.RELATIVE_PATH, folder)
             put(MediaColumns.IS_PENDING, 1)
         }
         val uri = checkNotNull(resolver.insert(collection, values))
         try {
-            writeReceiptPdf(bitmap, automatic) {
-                // A fallback after a partial encode must truncate the still-pending file.
-                checkNotNull(resolver.openOutputStream(uri, "wt"))
+            checkNotNull(resolver.openOutputStream(uri)).use { output ->
+                check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, output))
             }
             // Keep the row invisible until OCR and the duplicate check have passed.
             beforePublish()
@@ -98,12 +103,23 @@ class ReceiptStore(private val resolver: ContentResolver) {
         check(resolver.delete(receipt.uri, null, null) == 1)
     }
 
-    fun preview(uri: Uri): Bitmap {
+    fun preview(receipt: Receipt): Bitmap {
+        val uri = receipt.uri
+        val heap = Runtime.getRuntime().maxMemory()
+        if (receipt.isPhoto) {
+            return ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val size = info.size
+                val (width, height) = previewSize(size.width, size.height, heap)
+                if (width < size.width || height < size.height) decoder.setTargetSize(width, height)
+            }
+        }
+
         val descriptor = checkNotNull(resolver.openFileDescriptor(uri, "r"))
         descriptor.use {
             PdfRenderer(it).use { renderer ->
                 renderer.openPage(0).use { page ->
-                    val (width, height) = pdfPreviewSize(page.width, page.height, Runtime.getRuntime().maxMemory())
+                    val (width, height) = previewSize(page.width, page.height, heap)
                     val bitmap = createBitmap(width, height, Bitmap.Config.ARGB_8888)
                     bitmap.eraseColor(Color.WHITE)
                     page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)

@@ -4,6 +4,16 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
+internal fun IntArray.toLumaInPlace(): IntArray {
+    val pixels = this
+    for (i in pixels.indices) {
+        val rgb = pixels[i]
+        pixels[i] = (77 * ((rgb shr 16) and 255) + 150 * ((rgb shr 8) and 255) +
+            29 * (rgb and 255)) shr 8
+    }
+    return pixels
+}
+
 enum class Quality { CLEAR, BLURRY, DARK, BRIGHT, NO_DETAIL, TOO_SMALL, CLIPPED }
 
 /** Input is 8-bit luminance, with the longer edge scaled to at most 1200 px. */

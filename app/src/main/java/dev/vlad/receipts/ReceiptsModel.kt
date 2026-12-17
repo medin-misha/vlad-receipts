@@ -3,7 +3,6 @@ package dev.vlad.receipts
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
-import android.graphics.Rect
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.SoundPool
@@ -34,7 +33,6 @@ sealed interface Screen {
     data class SeriesDetail(val id: String) : Screen
     data object Camera : Screen
     data class Review(val scan: Scan) : Screen
-    data class Crop(val scan: Scan) : Screen
     data class Document(val pages: List<Receipt>, val startIndex: Int, val origin: Screen) : Screen
     data class Photo(val scan: Scan) : Screen
 }
@@ -190,7 +188,7 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
         val active = checkNotNull(activeSeries)
         message = null
         // Do not offer "Continue batch" on an old snapshot while loading
-        // appended receipts or replacing a PDF that may no longer exist.
+        // appended receipts or replacing a file that may no longer exist.
         if (sessionCount > 0) {
             receipts = null
             series = emptyList()
@@ -305,7 +303,6 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
         if (busy != null) return
         when (val current = screen) {
             Screen.Camera -> if (mode == CaptureMode.NORMAL) finishCamera() else changeMode(CaptureMode.NORMAL)
-            is Screen.Crop -> screen = Screen.Review(current.scan)
             is Screen.Photo -> screen = Screen.Review(current.scan)
             is Screen.Review -> screen = if (activeSeries != null) Screen.Camera else Screen.Home
             is Screen.Document -> screen = current.origin
@@ -321,7 +318,7 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
     private suspend fun recognize(image: Bitmap): ReceiptText.Signature? {
         return withContext(Dispatchers.IO) {
             val client = recognizer.value
-            // Text stays in memory. Only the image is written to the PDF.
+            // Recognized text stays in memory.
             val rotations = if (image.width > image.height) listOf(0, 90, 270) else listOf(0)
             rotations.firstNotNullOfOrNull { rotation ->
                 val result = Tasks.await(client.process(InputImage.fromBitmap(image, rotation)))
@@ -385,12 +382,12 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
                             archive, lastReceipt,
                             read = { withContext(Dispatchers.Default) { readAutomatic(scan, recognizer.value, debug) } },
                             write = { approval ->
-                                seriesStore.save(scan.image, active, null, automatic = true, beforePublish = approval)
+                                seriesStore.save(scan.image, active, null, beforePublish = approval)
                             },
                             accepted = {
-                                // Only the remaining PDF work counts after the OCR interval.
+                                // Only the remaining file write counts after the OCR interval.
                                 timing?.saving(SystemClock.elapsedRealtime())
-                                busy = text(R.string.saving_pdf)
+                                busy = text(R.string.saving_photo)
                             }
                         )
                     } catch (blur: BlurredText) {
@@ -398,7 +395,7 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
                         return@launch
                     } catch (cancelled: CancellationException) {
                         throw cancelled
-                    } catch (_: PdfSaveFailure) {
+                    } catch (_: ReceiptSaveFailure) {
                         captureFailed(true, R.string.capture_save_error)
                         return@launch
                     } catch (_: Exception) {
@@ -420,7 +417,7 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
                     }
                     sessionCount++
                     previousPreview = preview
-                    debug?.record("PDF saved")
+                    debug?.record("Photo saved")
                     timing?.finish(SystemClock.elapsedRealtime())?.let {
                         timings = it
                         debug?.record(it.toString())
@@ -442,7 +439,7 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
 
     @StringRes
     private fun appendSection(frames: List<ByteArray>): Int? {
-        val scan = bestShot(frames) { automaticScan(decodeSection(it, 1800), crop = false) }
+        val scan = bestShot(frames) { automaticScan(decodeSection(it, 1800), checkFrame = false) }
         if (scan.quality != Quality.CLEAR || scan.image.width >= scan.image.height) {
             scan.image.recycle()
             return if (scan.quality != Quality.CLEAR) scan.quality.advice.second else R.string.portrait_required
@@ -452,12 +449,6 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
 
     fun rotate(scan: Scan) = process(text(R.string.rotating), text(R.string.rotate_error)) {
         Screen.Review(scan.rotated())
-    }
-
-    fun edit(scan: Scan) { screen = Screen.Crop(scan) }
-
-    fun crop(scan: Scan, bounds: Rect) = process(text(R.string.checking), text(R.string.crop_error)) {
-        Screen.Review(scan.cropped(bounds))
     }
 
     fun open(receipt: Receipt) {
@@ -470,9 +461,9 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
     fun expand(scan: Scan) { screen = Screen.Photo(scan) }
 
     suspend fun preview(receipt: Receipt): Bitmap =
-        withContext(archive) { store.preview(receipt.uri) }
+        withContext(archive) { store.preview(receipt) }
 
-    // Old PDFs may contain a sideways camera frame. Only rotate the on-screen copy.
+    // A receipt may be sideways. Only rotate the on-screen copy.
     suspend fun viewingAngle(image: Bitmap): Int {
         if (image.width <= image.height) return 0
         return withContext(Dispatchers.IO) {
@@ -506,11 +497,11 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
         if (scan.quality != Quality.CLEAR || screen !is Screen.Review) return
         val active = activeSeries
         val replace = replacing
-        update(text(R.string.saving_pdf), text(R.string.save_error)) {
+        update(text(R.string.saving_photo), text(R.string.save_error)) {
             if (active == null) {
                 withContext(archive) { store.save(scan.image) }
                 screen = Screen.Home
-                message = text(R.string.pdf_saved)
+                message = text(R.string.photo_saved)
                 refresh()
                 return@update
             }
@@ -528,7 +519,7 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
             } else if (mode != CaptureMode.NORMAL) {
                 sessionCount++
                 finishCamera()
-                message = text(R.string.pdf_saved)
+                message = text(R.string.photo_saved)
             } else {
                 sessionCount++
                 screen = Screen.Camera

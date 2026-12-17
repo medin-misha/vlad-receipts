@@ -18,7 +18,7 @@ internal fun adaptiveStack(best: Scan, others: List<ByteBuffer>, decode: (ByteBu
         for (bytes in others) {
             val donor = decode(bytes.duplicate())
             try {
-                if (!donor.rectified) continue
+                if (donor.quality == Quality.CLIPPED) continue
                 val improved = sharperBands(composite ?: best.image, donor.image) ?: continue
                 composite?.recycle()
                 composite = improved
@@ -27,7 +27,7 @@ internal fun adaptiveStack(best: Scan, others: List<ByteBuffer>, decode: (ByteBu
             }
         }
         val image = composite ?: return best
-        val merged = automaticScan(image, crop = false, retainAnalysis = true)
+        val merged = automaticScan(image, checkFrame = false, retainAnalysis = true)
         composite = null
         if (merged.quality == Quality.CLEAR && merged.score > 0 &&
             (best.quality != Quality.CLEAR || merged.score >= best.score)) {
@@ -48,7 +48,7 @@ internal fun adaptiveStack(best: Scan, others: List<ByteBuffer>, decode: (ByteBu
     return best
 }
 
-/** Rectification removes perspective. Only permit a small residual integer translation. */
+/** Only permit a small integer translation between exposures. */
 internal fun sharperBands(base: Bitmap, donor: Bitmap): Bitmap? {
     val w = base.width
     val h = base.height

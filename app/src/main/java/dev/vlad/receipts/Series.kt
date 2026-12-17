@@ -51,7 +51,7 @@ fun SeriesList(groups: List<ReceiptSeries>, open: (ReceiptSeries) -> Unit) {
                     Column(Modifier.widthIn(min = 54.dp).background(Leaf, RoundedCornerShape(15.dp))
                         .padding(9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Glyph(Symbol.Stack, Modifier.size(21.dp), Pine)
-                        Text(pdfCount(series.items.size), fontSize = 12.sp, color = Pine, fontWeight = FontWeight.Bold)
+                        Text(receiptCount(series.items.size), fontSize = 12.sp, color = Pine, fontWeight = FontWeight.Bold)
                     }
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text(series.title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
@@ -92,7 +92,7 @@ fun SeriesDetailScreen(model: ReceiptsModel, id: String) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Glyph(Symbol.Stack, Modifier.size(19.dp), Mint)
                             Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.batch_summary, pdfCount(series.items.size), series.mode), color = Mint,
+                            Text(stringResource(R.string.batch_summary, receiptCount(series.items.size), series.mode), color = Mint,
                                 fontWeight = FontWeight.SemiBold)
                         }
                     }
@@ -121,7 +121,7 @@ private fun SeriesRow(model: ReceiptsModel, series: ReceiptSeries, item: SeriesI
         Row(Modifier.fillMaxWidth().clickable { model.open(item.receipt) }.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(48.dp).background(Leaf, RoundedCornerShape(14.dp)), Alignment.Center) {
-                Text("PDF", color = Pine, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text(stringResource(if (item.receipt.isPhoto) R.string.jpg else R.string.pdf), color = Pine, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
@@ -148,7 +148,7 @@ private fun SeriesRow(model: ReceiptsModel, series: ReceiptSeries, item: SeriesI
         onDismissRequest = { deleting = false },
         title = { Text(stringResource(R.string.delete_title, title)) },
         text = { Text(stringResource(if (series.items.size == 1) R.string.delete_last_warning
-            else R.string.delete_pdf_warning)) },
+            else R.string.delete_receipt_warning)) },
         confirmButton = {
             TextButton({ deleting = false; model.delete(series, item) }) {
                 Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)

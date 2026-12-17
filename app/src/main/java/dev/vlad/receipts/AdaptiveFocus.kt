@@ -1,7 +1,7 @@
 package dev.vlad.receipts
 
-/** Accumulate evidence on the rectified sheet, independently of the global blur vote. */
-internal class AdaptiveFocus(private val corners: FloatArray) {
+/** Accumulate evidence on the full frame, independently of the global blur vote. */
+internal class AdaptiveFocus {
     private class Band {
         var soft = 0
         var count = 0
@@ -30,12 +30,6 @@ internal class AdaptiveFocus(private val corners: FloatArray) {
         return printed.filter {
             it.soft >= 2 && it.soft * 4 >= it.count ||
                 it.sum / it.count < minOf(40.0, best * .72)
-        }.sortedBy { it.sum / it.count }.take(2).map {
-            // Corners are normalized in the upright JPEG, in PreviewView orientation.
-            val (x, y) = it.target
-            fun project(i: Int) = (1 - y) * ((1 - x) * corners[i] + x * corners[i + 2]) +
-                y * ((1 - x) * corners[i + 6] + x * corners[i + 4])
-            FocusTarget(project(0), project(1))
-        }
+        }.sortedBy { it.sum / it.count }.take(2).map { it.target }
     }
 }

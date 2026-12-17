@@ -70,60 +70,24 @@ internal class DetailSample(source: Bitmap) {
     }
 }
 
-/** Detect on a small copy, then sample the original only once to correct perspective. */
-private fun corrected(
-    source: Bitmap, detail: DetailSample, onSheet: (FloatArray, Boolean) -> Unit
-): Bitmap? {
-    val w = detail.width
-    val h = detail.height
-    val gray = detail.gray
-    val detector = CameraDetector()
-    val seen = detector.observe(gray, w, h)
-    if (seen.clipped) return null
-    val sheet = seen.box ?: return source
-    if (!seen.printed || sheet.width == w || sheet.height == h) return source
-    val warp = safeCorners(gray, w, h, sheet, source.width, source.height, 4096)
-    val points: FloatArray
-    val result = if (warp != null) {
-        points = warp.corners
-        warpReceipt(source, warp) ?: return source
-    } else {
-        val crop = sheet.withMargin(w, h, source.width, source.height)
-        points = crop.corners()
-        Bitmap.createBitmap(source, crop.left, crop.top, crop.width, crop.height)
-    }
-    onSheet(FloatArray(8) { points[it] / (if (it % 2 == 0) source.width else source.height) }, sheet.centerFocus(w, h))
-    return result
-}
-
 internal fun Bitmap.luma(): IntArray {
     val pixels = IntArray(width * height)
     getPixels(pixels, 0, width, 0, 0, width, height)
-    for (i in pixels.indices) {
-        val rgb = pixels[i]
-        pixels[i] = (77 * ((rgb shr 16) and 255) + 150 * ((rgb shr 8) and 255) +
-            29 * (rgb and 255)) shr 8
-    }
-    return pixels
+    return pixels.toLumaInPlace()
 }
 
-internal fun automaticScan(source: Bitmap, crop: Boolean = true, retainAnalysis: Boolean = false): Scan {
-    val initial = DetailSample(source)
-    var rectified = false
-    var stackCorners: FloatArray? = null
-    val image = if (crop) corrected(source, initial) { corners, centerFocus ->
-        rectified = true
-        if (!centerFocus) stackCorners = corners
-    } else source
-    if (image == null) return Scan(source, Quality.CLIPPED, true)
-    if (image !== source) source.recycle()
-    // Reuse the detector's sample unless geometry changed.
-    val detail = if (image === source) initial else DetailSample(image)
+internal fun automaticScan(image: Bitmap, checkFrame: Boolean = true, retainAnalysis: Boolean = false): Scan {
+    val detail = DetailSample(image)
     val gray = detail.gray
     val w = detail.width
     val h = detail.height
+    // The outline guides capture and focus only. Keep the entire frame for OCR and storage.
+    val seen = if (checkFrame) CameraDetector().observe(gray, w, h) else null
+    if (seen?.clipped == true) return Scan(image, Quality.CLIPPED, true)
     val base = Sharpness.check(gray, w, h)
-    val focus = stackCorners?.takeIf { image.height >= image.width && image.height >= 720 }?.let(::AdaptiveFocus)
+    val sheet = seen?.box
+    val focus = if (sheet != null && seen.printed && sheet.width < w && sheet.height < h &&
+        !sheet.centerFocus(w, h) && image.height >= image.width && image.height >= 720) AdaptiveFocus() else null
     if (base != Quality.CLEAR && !(base == Quality.BLURRY && focus != null)) return Scan(image, base, true)
     if (localGlare(gray, w, h)) return Scan(image, Quality.BRIGHT, true)
     val text = TextSample(image)
@@ -131,7 +95,6 @@ internal fun automaticScan(source: Bitmap, crop: Boolean = true, retainAnalysis:
     return try {
         val zones = zoneQuality(text.gray(), focus)
         val scan = Scan(image, if (zones.blurry) Quality.BLURRY else base, true, zones.score)
-        scan.rectified = rectified
         scan.refocus = focus?.targets().orEmpty()
         if (retainAnalysis && scan.quality == Quality.CLEAR) {
             scan.analysis = text

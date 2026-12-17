@@ -13,7 +13,7 @@ internal sealed interface AutomaticSave {
     data class Saved(val signature: ReceiptText.Signature) : AutomaticSave
 }
 
-internal class PdfSaveFailure(cause: Exception) : Exception(cause)
+internal class ReceiptSaveFailure(cause: Exception) : Exception(cause)
 
 /**
  * The archive worker owns the pending file from creation to publication or rollback.
@@ -46,7 +46,7 @@ internal suspend fun saveAutomatic(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            throw PdfSaveFailure(error)
+            throw ReceiptSaveFailure(error)
         }
         AutomaticSave.Saved(signature)
     } finally {

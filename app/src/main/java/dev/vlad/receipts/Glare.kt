@@ -1,6 +1,6 @@
 package dev.vlad.receipts
 
-/** Rectified luminance at the same scale as Sharpness.check. */
+/** Frame luminance at the same scale as Sharpness.check. */
 internal fun localGlare(gray: IntArray, w: Int, h: Int): Boolean {
     require(gray.size == w * h)
     val side = (maxOf(w, h) / 60).coerceAtLeast(8)

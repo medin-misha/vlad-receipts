@@ -30,7 +30,7 @@ data class ReceiptSeries(
     }
 }
 
-/** Local membership only. The PDFs stay in MediaStore. Run on the archive worker. */
+/** Local membership only. The files stay in MediaStore. Run on the archive worker. */
 class SeriesStore(context: Context, private val files: ReceiptStore) :
     SQLiteOpenHelper(context, "series.db", null, 1) {
     override fun onConfigure(db: SQLiteDatabase) {
@@ -61,7 +61,7 @@ class SeriesStore(context: Context, private val files: ReceiptStore) :
             ORDER BY s.created DESC, e.position ASC
         """, null).use { rows ->
             while (rows.moveToNext()) {
-                // A user may have deleted a PDF using the system file manager.
+                // A user may have deleted a file using the system file manager.
                 val receipt = byId[rows.getString(5)] ?: continue
                 val id = rows.getString(0)
                 val group = items.getOrPut(id) { mutableListOf() }
@@ -85,12 +85,12 @@ class SeriesStore(context: Context, private val files: ReceiptStore) :
         check(writableDatabase.update(table, values, "id=?", arrayOf(item?.id ?: series.id)) == 1)
     }
 
-    /** Commit the new file and its membership before attempting to remove the old PDF. */
+    /** Commit the new file and its membership before attempting to remove the old file. */
     suspend fun save(
-        image: Bitmap, series: ReceiptSeries, replace: SeriesItem?, automatic: Boolean = false,
+        image: Bitmap, series: ReceiptSeries, replace: SeriesItem?,
         beforePublish: suspend () -> Unit = {}
     ): Boolean {
-        files.save(image, automatic, beforePublish) { newUri ->
+        files.save(image, beforePublish) { newUri ->
             writableDatabase.transaction {
                 if (replace == null) {
                     execSQL("INSERT OR IGNORE INTO series(id,created,title,auto) VALUES(?,?,?,?)",

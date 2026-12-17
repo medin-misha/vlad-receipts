@@ -139,7 +139,7 @@ private fun Archive(receipts: List<Receipt>, series: List<ReceiptSeries>, open: 
                         verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(50.dp).background(Leaf, RoundedCornerShape(14.dp)),
                             contentAlignment = Alignment.Center) {
-                            Text("PDF", color = Pine, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(stringResource(if (receipt.isPhoto) R.string.jpg else R.string.pdf), color = Pine, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                             Text(labels[receipt.uri] ?: stringResource(R.string.receipt_at, receipt.dateTime.format(timeFormat)),

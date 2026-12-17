@@ -1,6 +1,6 @@
 package dev.vlad.receipts
 
-/** Long edge of the automatic capture before cropping, in pixels. */
+/** Long edge of the automatic capture, in pixels. */
 internal fun captureSide(width: Int, height: Int, heapBytes: Long): Int {
     require(width > 0 && height > 0 && heapBytes > 0)
     val longer = maxOf(width, height)

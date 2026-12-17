@@ -55,7 +55,6 @@ enum class Symbol(val path: String) {
     Forward("M10 6L16 12L10 18"),
     Save("M12 2V15M7 10L12 15L17 10M4 16V19Q4 21 6 21H18Q20 21 20 19V16"),
     Check("M4 12L10 18L20 6"),
-    Crop("M6 2V16Q6 18 8 18H22M2 6H16Q18 6 18 8V22"),
     Rotate("M3 4V10H9M3 10C5 -1 21 1 21 12C21 22 8 24 4 16"),
     Flash("M13 1L4 14H11L10 23L20 10H13Z"),
     Open("M14 3H21V10M21 3L11 13M10 5H5Q3 5 3 7V19Q3 21 5 21H17Q19 21 19 19V14")
@@ -114,4 +113,4 @@ fun Header(title: String, onBack: () -> Unit, action: @Composable () -> Unit = {
 }
 
 @Composable
-internal fun pdfCount(count: Int): String = pluralStringResource(R.plurals.pdf_count, count, count)
+internal fun receiptCount(count: Int): String = pluralStringResource(R.plurals.receipt_count, count, count)

@@ -78,7 +78,6 @@ private fun ReceiptApp(model: ReceiptsModel) {
                 is Screen.SeriesDetail -> SeriesDetailScreen(model, current.id)
                 Screen.Camera -> CameraScreen(model, choosePhoto)
                 is Screen.Review -> Review(model, current.scan, choosePhoto)
-                is Screen.Crop -> CropScreen(model, current.scan)
                 is Screen.Document -> ReceiptViewer(model, current)
                 is Screen.Photo -> ReceiptViewer(model, photo = current.scan.image)
             }

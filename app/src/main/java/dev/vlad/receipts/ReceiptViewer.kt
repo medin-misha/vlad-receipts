@@ -84,7 +84,7 @@ internal fun ReceiptViewer(model: ReceiptsModel, document: Screen.Document? = nu
                 if (bitmap == null) detectTapGestures { controls = !controls }
             }, Alignment.Center) {
                 when {
-                    failed -> Text(stringResource(R.string.open_pdf_error),
+                    failed -> Text(stringResource(R.string.open_receipt_error),
                         Modifier.padding(24.dp), color = Color.White)
                     bitmap == null -> CircularProgressIndicator(color = Mint)
                     else -> {
@@ -113,11 +113,11 @@ internal fun ReceiptViewer(model: ReceiptsModel, document: Screen.Document? = nu
                     if (receipt != null) RoundAction(Symbol.Open, stringResource(R.string.open_with), {
                         try {
                             context.startActivity(Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(receipt.uri, "application/pdf")
+                                setDataAndType(receipt.uri, receipt.mimeType)
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             })
                         } catch (_: ActivityNotFoundException) {
-                            model.notifyUser(context.getString(R.string.pdf_app_missing))
+                            model.notifyUser(context.getString(R.string.viewer_missing))
                         }
                     }, Color.Transparent, Color.White)
                 }

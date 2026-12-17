@@ -52,7 +52,6 @@ class ShotPipelineTest {
     @Test fun weakBandsRequestTwoTargetsAndFailedDonorKeepsBestOriginal() = runBlocking {
         val targets = listOf(FocusTarget(.3f, .8f), FocusTarget(.4f, .2f))
         val scans = listOf(scan(50.0), scan(65.0), scan(55.0))
-        scans.forEach { it.rectified = true }
         scans.first().refocus = targets
         val pipeline = ShotPipeline(this, fullDecode = { throw IllegalStateException("Bad donor") }) {
             ShotCandidate(scans[it.get(0).toInt()], source = it)

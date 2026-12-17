@@ -4,7 +4,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AdaptiveFocusTest {
-    private val focus = AdaptiveFocus(floatArrayOf(.2f, .1f, .8f, .1f, .8f, .9f, .2f, .9f))
+    private val focus = AdaptiveFocus()
 
     private fun band(y: Float, score: Double, soft: Boolean = false) {
         focus.add(.25f, y, score, soft)
@@ -19,13 +19,13 @@ class AdaptiveFocusTest {
         assertTrue(focus.targets().isEmpty())
     }
 
-    @Test fun bottomFocusUsesSheetCoordinatesInsteadOfFullFrameThirds() {
+    @Test fun bottomFocusUsesFullFrameCoordinates() {
         band(.2f, 60.0)
         band(.5f, 58.0)
         band(.8f, 32.0)
         val point = focus.targets().single()
-        assertEquals(.35f, point.x, .001f)
-        assertEquals(.74f, point.y, .001f)
+        assertEquals(.25f, point.x, .001f)
+        assertEquals(.8f, point.y, .001f)
     }
 
     @Test fun atMostTwoExtraPhotosStartingAtTheWeakestText() {
@@ -35,7 +35,7 @@ class AdaptiveFocusTest {
         val targets = focus.targets()
         assertEquals(2, targets.size)
         assertEquals(.5f, targets[0].y, .001f)
-        assertEquals(.74f, targets[1].y, .001f)
+        assertEquals(.8f, targets[1].y, .001f)
     }
 
     @Test fun bothSeamsRequireWhitespaceNearTheirOwnBoundary() {

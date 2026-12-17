@@ -155,7 +155,7 @@ class ScanPipelineTest {
         for (bitmap in listOf(sharp, blurred, first, middle, last, moved, pair, result)) bitmap.recycle()
     }
 
-    @Test fun inkSurvivesCorrectionAndLocalOcr() {
+    @Test fun automaticScanKeepsFullFrameForLocalOcr() {
         assertTrue(OpenCvRuntime.available)
         val source = createBitmap(720, 1440)
         val canvas = Canvas(source)
@@ -166,10 +166,9 @@ class ScanPipelineTest {
         assertNotNull(ReceiptDetector().find(sample, 720, 1440))
         val scan = automaticScan(source)
         assertEquals(Quality.CLEAR, scan.quality)
-        assertEquals(510, scan.image.width)
-        assertEquals(1230, scan.image.height)
-        assertEquals(Color.DKGRAY, scan.image.getPixel(14, 400))
-        assertEquals(page.getPixel(0, 385), scan.image.getPixel(15, 400))
+        assertSame(source, scan.image)
+        assertEquals(Color.DKGRAY, scan.image.getPixel(0, 0))
+        assertEquals(page.getPixel(0, 385), scan.image.getPixel(120, 505))
         val client = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         try {
             assertNotNull(readAutomatic(scan.image, client))
@@ -205,7 +204,7 @@ class ScanPipelineTest {
         val gray = source.luma()
         assertTrue(ReceiptDetector().section(gray, 720, 1200).printed)
         assertEquals(Quality.CLIPPED, automaticScan(source).quality)
-        assertEquals(Quality.CLEAR, automaticScan(source, crop = false).quality)
+        assertEquals(Quality.CLEAR, automaticScan(source, checkFrame = false).quality)
         source.recycle()
         page.recycle()
     }

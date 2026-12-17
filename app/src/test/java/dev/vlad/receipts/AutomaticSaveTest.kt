@@ -89,7 +89,7 @@ class AutomaticSaveTest {
                 }, accepted = {})
                 assertNotNull(previous)
                 assertEquals(AutomaticSave.Duplicate, result)
-            } catch (error: PdfSaveFailure) {
+            } catch (error: ReceiptSaveFailure) {
                 assertNull(previous)
                 // Coroutine stack-trace recovery may wrap the original exception.
                 assertTrue(generateSequence(error.cause) { it.cause }.any { it === failure })

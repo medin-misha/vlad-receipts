@@ -3,15 +3,12 @@ package dev.vlad.receipts
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
-import android.graphics.Rect
-import androidx.core.graphics.scale
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean, val score: Double = 0.0) {
     // Only the live burst retains an OCR sample. Copies for the editor never inherit it.
     internal var refocus: List<FocusTarget> = emptyList()
-    internal var rectified = false
     internal var analysis: TextSample? = null
 
     internal fun takeAnalysis(): TextSample? = analysis.also { analysis = null }
@@ -26,14 +23,9 @@ data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean
             Matrix().apply { postRotate(90f) }, true)
     )
 
-    fun cropped(bounds: Rect): Scan {
-        val part = Bitmap.createBitmap(image, bounds.left, bounds.top, bounds.width(), bounds.height())
-        return copy(image = part, quality = inspect(part))
-    }
-
     companion object {
         internal fun bitmap(
-            source: ImageDecoder.Source, maxSide: Int, native: Boolean = false,
+            source: ImageDecoder.Source, maxSide: Int = 2560, native: Boolean = false,
             limitSide: (Int) -> Int = { it }
         ): Bitmap =
             ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
@@ -54,7 +46,7 @@ data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean
             retainAnalysis: Boolean = false
         ): Scan {
             val native = automatic && OpenCvRuntime.available
-            val bitmap = bitmap(source, ReceiptRectifier.MAX_SIDE, native)
+            val bitmap = bitmap(source, native = native)
             if (!automatic) return Scan(bitmap, inspect(bitmap), fromCamera)
             return processAutomatic(bitmap, fromCamera, retainAnalysis)
         }
@@ -62,27 +54,12 @@ data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean
         internal fun processAutomatic(bitmap: Bitmap, fromCamera: Boolean, retainAnalysis: Boolean): Scan {
             if (OpenCvRuntime.available) return automaticScan(bitmap, retainAnalysis = retainAnalysis)
 
-            val w = bitmap.width
-            val h = bitmap.height
-            val pixels = IntArray(w * h)
-            bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-            val corrected = ReceiptRectifier.correct(pixels, w, h)
-                // Without reliable bounds leave the whole frame for OCR verification.
-                ?: return Scan(bitmap, inspect(bitmap), fromCamera)
-            bitmap.recycle()
-            val output = Bitmap.createBitmap(corrected.pixels, corrected.width, corrected.height,
-                Bitmap.Config.ARGB_8888)
-            return Scan(output, corrected.quality, fromCamera)
+            return Scan(bitmap, inspect(bitmap), fromCamera)
         }
 
         private fun inspect(image: Bitmap): Quality {
-            val scale = (Sharpness.SAMPLE_SIZE.toFloat() / max(image.width, image.height)).coerceAtMost(1f)
-            val w = (image.width * scale).roundToInt().coerceAtLeast(1)
-            val h = (image.height * scale).roundToInt().coerceAtLeast(1)
-            val sample = image.scale(w, h)
-            val pixels = sample.luma()
-            if (sample !== image) sample.recycle()
-            return Sharpness.check(pixels, w, h)
+            val sample = DetailSample(image)
+            return Sharpness.check(sample.gray, sample.width, sample.height)
         }
     }
 }

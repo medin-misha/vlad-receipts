@@ -585,7 +585,7 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
                         Glyph(Symbol.Stack, Modifier.size(19.dp), Mint)
                         Spacer(Modifier.width(5.dp))
                     }
-                    Text(if (compact) count.toString() else pdfCount(count), color = Color.White, fontWeight = FontWeight.SemiBold,
+                    Text(if (compact) count.toString() else receiptCount(count), color = Color.White, fontWeight = FontWeight.SemiBold,
                         fontSize = 16.sp, maxLines = 1)
                 }
                 if (showModes) {

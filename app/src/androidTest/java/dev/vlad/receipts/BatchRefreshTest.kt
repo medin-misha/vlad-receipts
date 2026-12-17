@@ -31,7 +31,7 @@ class BatchRefreshTest {
                         val image = createBitmap(240, 480).apply { eraseColor(Color.WHITE) }
                         Canvas(image).drawText("Test item $number", 30f, 60f, Paint().apply { textSize = 24f })
                         val scan = Scan(image, Quality.CLEAR, true)
-                        model.edit(scan)
+                        model.expand(scan)
                         model.back()
                         assertTrue(model.screen is Screen.Review)
                         model.save(scan)

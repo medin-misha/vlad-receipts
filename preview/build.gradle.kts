@@ -8,8 +8,7 @@ kotlin {
     jvmToolchain(17)
     sourceSets.main {
         kotlin.srcDir("../app/src/main/java")
-        kotlin.include("Preview.kt", "**/ReceiptDetector.kt", "**/ReceiptCorners.kt",
-            "**/ReceiptRectifier.kt", "**/SafeCorners.kt", "**/Sharpness.kt")
+        kotlin.include("Preview.kt", "**/Sharpness.kt")
     }
 }
 application { mainClass.set("PreviewKt") }

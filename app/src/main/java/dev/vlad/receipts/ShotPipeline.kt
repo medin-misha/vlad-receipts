@@ -14,11 +14,11 @@ import kotlinx.coroutines.launch
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 private val photoWorker = Dispatchers.Default.limitedParallelism(1)
 
-/** Rank rectified copies at the text-zone resolution before touching a large raster. */
+/** Rank full-frame samples at the text-zone resolution before touching a large raster. */
 private fun assessJpeg(jpeg: ByteBuffer): ShotCandidate {
     var reduced = false
     val source = ImageDecoder.createSource(jpeg.duplicate())
-    val bitmap = Scan.bitmap(source, ReceiptRectifier.MAX_SIDE, OpenCvRuntime.available) { side ->
+    val bitmap = Scan.bitmap(source, native = OpenCvRuntime.available) { side ->
         reduced = side > TEXT_SIZE
         minOf(side, TEXT_SIZE)
     }
@@ -59,7 +59,7 @@ internal class ShotPipeline(
                     if (targets.isNotEmpty()) stack.add(bytes)
                     plan.complete(ExposurePlan(targets.isNotEmpty() || scan.quality != Quality.CLEAR ||
                         scan.score <= 0.0, targets))
-                } else if (stack.isNotEmpty() && scan.rectified) stack.add(bytes)
+                } else if (stack.isNotEmpty() && scan.quality != Quality.CLIPPED) stack.add(bytes)
                 candidate
             }
             val scan = if (selected.original == null) selected.scan else {
@@ -69,7 +69,7 @@ internal class ShotPipeline(
                 ensureActive()
                 fullDecode(selected.original)
             }
-            val output = if (stack.size > 1 && scan.rectified) {
+            val output = if (stack.size > 1 && scan.quality != Quality.CLIPPED) {
                 adaptiveStack(scan, stack.filter { it !== selected.source }, fullDecode)
             } else scan
             // The channel releases the winner if cancellation interrupts the transfer.

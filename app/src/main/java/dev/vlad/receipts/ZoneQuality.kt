@@ -5,10 +5,10 @@ import org.opencv.core.Mat
 
 internal data class ZoneQuality(val blurry: Boolean, val score: Double)
 
-/** Rectified luminance with the longer edge at most 1700 px, after Sharpness.check. */
+/** Frame luminance with the longer edge at most 1700 px, after Sharpness.check. */
 internal fun zoneQuality(gray: Mat, focus: AdaptiveFocus? = null): ZoneQuality {
     require(!gray.empty() && gray.type() == CvType.CV_8UC1)
-    // Keep the paper boundary out of the samples. A narrow roll may need just one column.
+    // Skip the outer edges of the frame. A narrow roll may need just one column.
     fun cuts(size: Int): IntArray {
         val margin = size / 20
         val count = ((size + 90) / 180).coerceIn(1, 8)

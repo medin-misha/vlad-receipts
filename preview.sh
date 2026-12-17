@@ -9,8 +9,7 @@ fi
 runner="$project/preview/build/install/receipt-preview/bin/receipt-preview"
 sources="$project/app/src/main/java/dev/vlad/receipts"
 for source in "$project"/preview/*.kts "$project"/preview/src/main/kotlin/*.kt \
-    "$sources"/ReceiptDetector.kt "$sources"/ReceiptCorners.kt \
-    "$sources"/ReceiptRectifier.kt "$sources"/SafeCorners.kt "$sources"/Sharpness.kt; do
+    "$sources"/Sharpness.kt; do
     if [ ! -x "$runner" ] || [ "$source" -nt "$runner" ]; then
         "$project/gradlew" -p "$project/preview" --console=plain installDist
         break

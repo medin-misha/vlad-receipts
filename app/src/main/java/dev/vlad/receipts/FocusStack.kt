@@ -10,7 +10,7 @@ import org.opencv.core.Mat
 import org.opencv.core.Size
 import org.opencv.imgproc.Imgproc
 
-/** Two upright tripod shots, before any crop. Never warp a digit or blend two strokes. */
+/** Two upright tripod shots. Never warp a digit or blend two strokes. */
 internal fun stackFocus(first: Bitmap, second: Bitmap): Bitmap? {
     if (first === second || first.isRecycled || second.isRecycled || !OpenCvRuntime.available) return null
     val w = first.width

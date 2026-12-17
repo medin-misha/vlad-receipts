@@ -6,11 +6,6 @@ import kotlin.math.min
 
 /** Fits the paper, not the text. Coordinates are pixel boundaries in TL, TR, BR, BL order. */
 object ReceiptCorners {
-    fun find(gray: IntArray, w: Int, h: Int, sheet: ReceiptDetector.Paper, minThreshold: Int = 0): FloatArray? =
-        fitSheet(gray, w, h, sheet, minThreshold)?.corners
-
-    internal class Fit(val corners: FloatArray, val threshold: Int)
-
     /** A hand can join the paper to the frame. Estimate each affected side
      * from the visible runs, before requiring an unobstructed outer margin. */
     internal fun withoutProtrusions(
@@ -44,8 +39,7 @@ object ReceiptCorners {
         return ReceiptDetector.Paper(box.left + left, box.top + top, box.right - right, box.bottom - bottom)
     }
 
-    private class Edges(val left: IntArray, val right: IntArray, val top: IntArray, val bottom: IntArray,
-                        val threshold: Int)
+    private class Edges(val left: IntArray, val right: IntArray, val top: IntArray, val bottom: IntArray)
 
     private fun sampleEdges(gray: IntArray, w: Int, h: Int, sheet: ReceiptDetector.Paper, minThreshold: Int): Edges? {
         require(gray.size == w * h)
@@ -97,7 +91,7 @@ object ReceiptCorners {
         }
 
         return Edges(edge(height, width, w, 1, false), edge(height, width, w, 1, true),
-            edge(width, height, 1, w, false), edge(width, height, 1, w, true), threshold)
+            edge(width, height, 1, w, false), edge(width, height, 1, w, true))
     }
 
     internal data class Vertex(val x: Float, val y: Float, val horizontalSlope: Float, val verticalSlope: Float)
@@ -154,7 +148,7 @@ object ReceiptCorners {
         return List(4) { i -> vertex(i == 0 || i == 3, i < 2) }.takeIf { it.any { p -> p != null } }
     }
 
-    internal fun fitSheet(gray: IntArray, w: Int, h: Int, sheet: ReceiptDetector.Paper, minThreshold: Int = 0): Fit? {
+    fun find(gray: IntArray, w: Int, h: Int, sheet: ReceiptDetector.Paper, minThreshold: Int = 0): FloatArray? {
         val edges = sampleEdges(gray, w, h, sheet, minThreshold) ?: return null
         val width = sheet.width
         val height = sheet.height
@@ -186,7 +180,7 @@ object ReceiptCorners {
             min(corners[1], corners[3]) !in 0.0..sheet.top + slack ||
             max(corners[2], corners[4]) !in sheet.right - slack..w.toDouble() ||
             max(corners[5], corners[7]) !in sheet.bottom - slack..h.toDouble()) return null
-        return Fit(corners, edges.threshold)
+        return corners
     }
 
     private fun quantile(histogram: IntArray, rank: Int): Int {

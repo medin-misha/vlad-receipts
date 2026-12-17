@@ -1,8 +1,8 @@
 import dev.vlad.receipts.Quality
-import dev.vlad.receipts.ReceiptRectifier
+import dev.vlad.receipts.Sharpness
+import dev.vlad.receipts.toLumaInPlace
 import java.awt.*
 import java.awt.datatransfer.DataFlavor
-import java.awt.geom.Path2D
 import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
@@ -14,9 +14,7 @@ import kotlin.math.roundToInt
 private val pine = Color(0x125844)
 private val ink = Color(0x142D26)
 private val paper = Color(0xF7F8F3)
-private val mint = Color(0xC5F68F)
-private data class Preview(val original: BufferedImage, val output: BufferedImage?,
-                           val points: FloatArray?, val status: String)
+private data class Preview(val image: BufferedImage, val status: String)
 
 private fun process(file: File): Preview {
     val source = ImageIO.createImageInputStream(file).use { stream ->
@@ -24,13 +22,13 @@ private fun process(file: File): Preview {
             ?: error("Choose a JPEG or PNG image")
         try {
             reader.input = stream
-            val step = max(1, max(reader.getWidth(0), reader.getHeight(0)) / ReceiptRectifier.MAX_SIDE)
+            val step = max(1, max(reader.getWidth(0), reader.getHeight(0)) / Sharpness.SAMPLE_SIZE)
             reader.read(0, reader.defaultReadParam.apply { setSourceSubsampling(step, step, 0, 0) })
         } finally {
             reader.dispose()
         }
     }
-    val scale = min(1.0, ReceiptRectifier.MAX_SIDE.toDouble() / max(source.width, source.height))
+    val scale = min(1.0, Sharpness.SAMPLE_SIZE.toDouble() / max(source.width, source.height))
     val w = max(1, (source.width * scale).roundToInt())
     val h = max(1, (source.height * scale).roundToInt())
     val original = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB)
@@ -39,11 +37,8 @@ private fun process(file: File): Preview {
         drawImage(source, 0, 0, w, h, null)
         dispose()
     }
-    val result = ReceiptRectifier.correct(original.getRGB(0, 0, w, h, null, 0, w), w, h)
-        ?: return Preview(original, original, null, "Full image · Google ML Kit checks the receipt on Android")
-    val image = BufferedImage(result.width, result.height, BufferedImage.TYPE_INT_RGB)
-    image.setRGB(0, 0, image.width, image.height, result.pixels, 0, image.width)
-    val status = when (result.quality) {
+    val gray = original.getRGB(0, 0, w, h, null, 0, w).toLumaInPlace()
+    val status = when (Sharpness.check(gray, w, h)) {
         Quality.CLEAR -> "Photo is clear"
         Quality.BLURRY -> "Blurry photo"
         Quality.DARK -> "Too dark"
@@ -51,13 +46,11 @@ private fun process(file: File): Preview {
         Quality.TOO_SMALL -> "Photo too small"
         else -> "Not enough detail"
     }
-    val mode = if (result.padded) "Cropped with margins" else "Perspective corrected"
-    return Preview(original, image, result.corners, "$mode    ·    $status    ·    ${image.width} × ${image.height} px")
+    return Preview(original, "$status    ·    Preview $w × $h px")
 }
 
-private class PhotoPane(private val title: String) : JPanel() {
+private class PhotoPane : JPanel() {
     var photo: BufferedImage? = null
-    var points: FloatArray? = null
     init { isOpaque = false }
 
     override fun paintComponent(graphics: Graphics) {
@@ -67,7 +60,7 @@ private class PhotoPane(private val title: String) : JPanel() {
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
         g.color = ink
         g.font = font.deriveFont(Font.BOLD, 17f)
-        g.drawString(title, 4, 21)
+        g.drawString("Full frame", 4, 21)
         g.color = Color(0xE3EAE4)
         g.fillRoundRect(0, 36, width, height - 36, 24, 24)
         photo?.let { image ->
@@ -76,37 +69,13 @@ private class PhotoPane(private val title: String) : JPanel() {
             val h = (ratio * image.height).roundToInt()
             g.translate((width - w) / 2, (height + 36 - h) / 2)
             g.drawImage(image, 0, 0, w, h, null)
-            points?.let { p ->
-                val path = Path2D.Double()
-                for (i in p.indices step 2) {
-                    val x = p[i] * ratio
-                    val y = p[i+1] * ratio
-                    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                }
-                path.closePath()
-                g.color = pine
-                g.stroke = BasicStroke(4f)
-                g.draw(path)
-                g.color = mint
-                g.stroke = BasicStroke(2f)
-                g.draw(path)
-                for (i in p.indices step 2) {
-                    val x = (p[i] * ratio).roundToInt()
-                    val y = (p[i+1] * ratio).roundToInt()
-                    g.color = pine
-                    g.fillOval(x-6, y-6, 12, 12)
-                    g.color = mint
-                    g.fillOval(x-4, y-4, 8, 8)
-                }
-            }
         }
         g.dispose()
     }
 }
 
-private class ComparePanel(sample: File) : JPanel(BorderLayout(0, 18)) {
-    private val before = PhotoPane("Original photo")
-    private val after = PhotoPane("Corrected photo")
+private class PreviewPanel(sample: File) : JPanel(BorderLayout(0, 18)) {
+    private val pane = PhotoPane()
     private val status = JLabel("Opening photo…")
     private var generation = 0
 
@@ -131,11 +100,7 @@ private class ComparePanel(sample: File) : JPanel(BorderLayout(0, 18)) {
             })
         }, BorderLayout.EAST)
         add(header, BorderLayout.NORTH)
-        add(JPanel(GridLayout(1, 2, 18, 0)).apply {
-            isOpaque = false
-            add(before)
-            add(after)
-        }, BorderLayout.CENTER)
+        add(pane, BorderLayout.CENTER)
         add(status.apply { foreground = pine; font = font.deriveFont(Font.BOLD, 15f) }, BorderLayout.SOUTH)
         transferHandler = object : TransferHandler() {
             override fun canImport(support: TransferSupport) = support.isDataFlavorSupported(DataFlavor.javaFileListFlavor)
@@ -150,9 +115,7 @@ private class ComparePanel(sample: File) : JPanel(BorderLayout(0, 18)) {
     }
 
     fun showImage(result: Preview) {
-        before.photo = result.original
-        before.points = result.points
-        after.photo = result.output
+        pane.photo = result.image
         status.text = result.status
         repaint()
     }
@@ -166,8 +129,7 @@ private class ComparePanel(sample: File) : JPanel(BorderLayout(0, 18)) {
                 if (id != generation) return
                 try { showImage(get()) }
                 catch (_: Exception) {
-                    before.photo = null
-                    after.photo = null
+                    pane.photo = null
                     status.text = "Could not open this file. Choose a JPEG or PNG image."
                     repaint()
                 }
@@ -181,8 +143,9 @@ fun main(args: Array<String>) {
     val render = args.getOrNull(1) == "--render"
     val input = args.getOrNull(if (render) 2 else 1)?.let(::File) ?: sample
     if (render) {
+        System.setProperty("java.awt.headless", "true")
         val result = process(input)
-        val view = ComparePanel(sample)
+        val view = PreviewPanel(sample)
         view.showImage(result)
         view.setSize(1050, 830)
         fun layoutAll(component: Container) {
@@ -198,7 +161,7 @@ fun main(args: Array<String>) {
     }
     SwingUtilities.invokeLater {
         UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
-        val panel = ComparePanel(sample)
+        val panel = PreviewPanel(sample)
         JFrame("Receipts — Local preview").apply {
             defaultCloseOperation = JFrame.EXIT_ON_CLOSE
             contentPane = panel

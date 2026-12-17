@@ -33,8 +33,8 @@ class TextSampleTest {
     @Test fun cachedAnalysisPreservesPixelsScoreAndRecognition() {
         assertTrue(OpenCvRuntime.available)
         val source = receipt()
-        val reference = automaticScan(source.copy(Bitmap.Config.ARGB_8888, false), crop = false)
-        val scan = automaticScan(source, crop = false, retainAnalysis = true)
+        val reference = automaticScan(source.copy(Bitmap.Config.ARGB_8888, false), checkFrame = false)
+        val scan = automaticScan(source, checkFrame = false, retainAnalysis = true)
         val client = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         try {
             assertNull(reference.analysis)
@@ -84,7 +84,7 @@ class TextSampleTest {
 
     @Test fun abandonedFrameReleasesBothBuffersWithoutOcr() {
         assertTrue(OpenCvRuntime.available)
-        val scan = automaticScan(receipt(), crop = false, retainAnalysis = true)
+        val scan = automaticScan(receipt(), checkFrame = false, retainAnalysis = true)
         val cached = requireNotNull(scan.analysis)
         val matrix = cached.gray()
         scan.release()
