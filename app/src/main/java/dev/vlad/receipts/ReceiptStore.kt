@@ -4,14 +4,18 @@ import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.ImageDecoder
+import android.graphics.Paint
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore.Downloads
 import android.provider.MediaStore.MediaColumns
 import androidx.core.graphics.createBitmap
+import java.io.OutputStream
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
@@ -24,6 +28,32 @@ data class Receipt(val uri: Uri, val name: String, val timestamp: Long, val byte
 
 private const val JPEG = "image/jpeg"
 private const val PDF = "application/pdf"
+
+private fun Bitmap.writeJpeg(output: OutputStream) {
+    // Global contrast around mid-gray, only on the copy sent to the JPEG encoder.
+    val scale = 1.25f
+    val offset = 128f * (1f - scale)
+    val paint = Paint().apply {
+        colorFilter = ColorMatrixColorFilter(floatArrayOf(
+            scale, 0f, 0f, 0f, offset,
+            0f, scale, 0f, 0f, offset,
+            0f, 0f, scale, 0f, offset,
+            0f, 0f, 0f, 1f, 0f
+        ))
+    }
+    val copy = try {
+        createBitmap(width, height)
+    } catch (error: OutOfMemoryError) {
+        throw IllegalStateException("Insufficient memory to adjust contrast", error)
+    }
+    try {
+        copy.density = density
+        Canvas(copy).drawBitmap(this, 0f, 0f, paint)
+        check(copy.compress(Bitmap.CompressFormat.JPEG, 95, output))
+    } finally {
+        copy.recycle()
+    }
+}
 
 /** Raster dimensions for the viewer. PDF page dimensions are in points. */
 internal fun previewSize(width: Int, height: Int, heapBytes: Long): Pair<Int, Int> {
@@ -95,7 +125,7 @@ class ReceiptStore(private val resolver: ContentResolver) {
                 }
                 try {
                     checkNotNull(resolver.openOutputStream(uri, "wt")).use { output ->
-                        check(upright.compress(Bitmap.CompressFormat.JPEG, 95, output))
+                        upright.writeJpeg(output)
                     }
                 } finally {
                     if (upright !== bitmap) upright.recycle()
