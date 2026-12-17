@@ -110,6 +110,9 @@ internal fun ReceiptViewer(model: ReceiptsModel, document: Screen.Document? = nu
                     RoundAction(Symbol.Rotate, stringResource(R.string.rotate_view), {
                         rotations = rotations.copyOf().apply { set(current, (get(current) + 90) % 360) }
                     }, Color.Transparent, Color.White)
+                    if (receipt != null) RoundAction(Symbol.Upload, stringResource(R.string.api_send), {
+                        model.server.open(listOf(receipt))
+                    }, Color.Transparent, Color.White)
                     if (receipt != null) RoundAction(Symbol.Open, stringResource(R.string.open_with), {
                         try {
                             context.startActivity(Intent(Intent.ACTION_VIEW).apply {

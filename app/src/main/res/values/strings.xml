@@ -262,4 +262,31 @@
     <string name="api_changed">Credentials changed. Confirm the client before retrying.</string>
     <string name="api_storage">Could not access encrypted credentials. Enter them again.</string>
     <string name="api_offline">Cannot reach the server. Saved data is still available.</string>
+
+    <string name="api_invoice">Received invoice</string>
+    <string name="api_auto">Let the server decide</string>
+    <string name="api_send">Send to server</string>
+    <string name="api_kind">Document type</string>
+    <string name="api_note">Note (optional)</string>
+    <string name="api_chars">%1$d / 500</string>
+    <string name="api_documents">Documents · %1$d</string>
+    <string name="api_join_hint">Each photo is a separate document. Group consecutive pages to send them as one PDF.</string>
+    <string name="api_join">Same document as previous page</string>
+    <string name="api_submit">Send</string>
+    <string name="api_preparing">Preparing files…</string>
+    <string name="api_file_missing">The queued file is missing or incomplete.</string>
+    <string name="api_unsupported">Choose JPEG, PNG, HEIC, PDF or a ZIP containing only JPEG, PNG and PDF files.</string>
+    <string name="api_queue_error">Could not access the upload queue. Reopen the app to resume.</string>
+    <string name="api_prepare_error">Could not prepare files. Check file access and free space.</string>
+    <string name="api_files">Choose files</string>
+    <string name="api_continue">Continue</string>
+    <string name="api_history">Upload history</string>
+    <string name="api_no_batches">No uploads yet</string>
+    <string name="api_failed">Error</string>
+    <string name="api_sent">Sent</string>
+    <string name="api_queued">Queued</string>
+    <string name="api_created">Accepted</string>
+    <string name="api_duplicate">Already received</string>
+    <string name="api_rejected">Rejected</string>
+    <string name="api_retry_client">Retry for %1$s</string>
 </resources>

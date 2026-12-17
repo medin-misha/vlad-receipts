@@ -107,6 +107,7 @@ fun SeriesDetailScreen(model: ReceiptsModel, id: String) {
                     SeriesRow(model, series, item, index + 1)
                 }
             }
+            Secondary(stringResource(R.string.api_send), { model.server.open(series.items.map { it.receipt }) }, Symbol.Upload)
             Secondary(stringResource(R.string.send_gmail), { mailing = true }, Symbol.Mail)
             Primary(stringResource(R.string.continue_batch), Symbol.Scan) { model.resumeSeries(series) }
             Spacer(Modifier.height(14.dp))

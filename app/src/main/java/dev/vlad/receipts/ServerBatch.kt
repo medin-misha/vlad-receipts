@@ -1,0 +1,111 @@
+package dev.vlad.receipts
+
+import com.google.gson.JsonObject
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.asRequestBody
+import java.io.File
+import java.util.UUID
+
+internal const val FILE_LIMIT = 50_000_000L
+internal const val REQUEST_LIMIT = 200_000_000L
+internal const val COUNT_LIMIT = 200
+
+internal enum class DocumentKind(val value: String, val label: Int) {
+    Receipt("receipt", R.string.receipt),
+    Invoice("received", R.string.api_invoice),
+    Auto("auto", R.string.api_auto)
+}
+
+internal data class UploadFile(val path: String, val name: String, val type: String, val size: Long)
+
+internal data class PendingBatch(
+    val account: String, val client: ServerClient, val files: List<UploadFile>,
+    val kind: DocumentKind, val note: String, val group: String,
+    val id: String = UUID.randomUUID().toString(),
+    val time: Long = System.currentTimeMillis(),
+    val retryAt: Long = 0, val error: String = "", val stopped: Boolean = false,
+    val result: BatchReport? = null
+) {
+    // All parts use a stable boundary so replaying a request also preserves its bytes.
+    fun body(dir: File): MultipartBody {
+        val form = MultipartBody.Builder(id).setType(MultipartBody.FORM)
+            .addFormDataPart("kind", kind.value).addFormDataPart("clientBatchId", id)
+        if (note.isNotBlank()) form.addFormDataPart("note", note)
+        files.forEach {
+            val file = File(dir, it.path)
+            if (!file.isFile || file.length() != it.size) throw ApiFailure(R.string.api_file_missing)
+            form.addFormDataPart("files", it.name, file.asRequestBody(it.type.toMediaType()))
+        }
+        return form.build()
+    }
+
+    fun split(): List<PendingBatch> {
+        require(files.size > 1)
+        return files.chunked((files.size + 1) / 2).map {
+            PendingBatch(account, client, it, kind, note, group)
+        }
+    }
+
+    fun partition(dir: File): List<PendingBatch> {
+        require(files.isNotEmpty() && note.codePointCount(0, note.length) <= 500)
+        val result = mutableListOf<PendingBatch>()
+        // Count multipart headers, UTF-8 filenames, note and delimiters as well as payloads.
+        val empty = copy(files = emptyList()).body(dir).contentLength()
+        var bytes = empty
+        var part = mutableListOf<UploadFile>()
+        for (file in files) {
+            if (file.size !in 1..FILE_LIMIT) throw ApiFailure(R.string.api_size)
+            val added = copy(files = listOf(file)).body(dir).contentLength() - empty
+            if (part.size == COUNT_LIMIT || bytes + added > REQUEST_LIMIT) {
+                result.add(copy(id = UUID.randomUUID().toString(), files = part))
+                part = mutableListOf()
+                bytes = empty
+            }
+            part.add(file)
+            bytes += added
+        }
+        result.add(copy(files = part))
+        return result
+    }
+}
+
+internal data class ReportItem(
+    val name: String, val outcome: String, val reason: String, val state: String,
+    val parts: List<ReportItem>
+)
+
+internal data class BatchReport(
+    val id: String, val clientBatchId: String, val status: String, val finished: Boolean,
+    val count: Int, val items: List<ReportItem>, val summary: Map<String, Int>, val date: String
+)
+
+private fun IngestApi.item(obj: JsonObject): ReportItem {
+    val name = obj.string("fileName").ifBlank { obj.string("documentId") }
+    val parts = obj["parts"]?.takeIf { it.isJsonArray }?.asJsonArray?.toList().orEmpty()
+    return ReportItem(safe(name), safe(obj.string("outcome")), safe(obj.string("reason").ifBlank { obj.string("code") }),
+        safe(obj.string("state")), parts.map { item(it.asJsonObject) })
+}
+
+internal fun IngestApi.report(obj: JsonObject, client: Long): BatchReport {
+    val id = obj.string("batchId").ifBlank { obj.string("id") }
+    require(UUID.fromString(id).toString().equals(id, true))
+    require(obj.string("clientId").let { it.isEmpty() || it == client.toString() })
+    val rows = obj["items"]?.takeIf { it.isJsonArray }?.asJsonArray?.toList().orEmpty()
+    val summary = obj["summary"]?.takeIf { it.isJsonObject }?.asJsonObject?.entrySet().orEmpty()
+        .mapNotNull { (key, value) ->
+            if (value.isJsonPrimitive) value.asString.toIntOrNull()?.let { safe(key) to it } else null
+        }.toMap()
+    return BatchReport(id, safe(obj.string("clientBatchId")), safe(obj.string("status")),
+        obj.string("finished") == "true", obj.string("fileCount").toIntOrNull() ?: rows.count(),
+        rows.map { item(it.asJsonObject) }, summary, safe(obj.string("createdAt")))
+}
+
+internal fun IngestApi.upload(batch: PendingBatch, dir: File): BatchReport {
+    val body = batch.body(dir)
+    require(batch.files.size in 1..COUNT_LIMIT && body.contentLength() <= REQUEST_LIMIT)
+    val json = request("clients/${batch.client.id}/batches", body, batch.id).asJsonObject
+    if (json.string("batchId").isBlank() || json.string("clientBatchId").let { it.isNotBlank() && it != batch.id })
+        throw ApiFailure(R.string.api_response)
+    return report(json, batch.client.id)
+}

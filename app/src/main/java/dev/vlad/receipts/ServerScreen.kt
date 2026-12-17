@@ -27,6 +27,8 @@ internal fun ServerScreen(model: ReceiptsModel) {
     Column(Modifier.fillMaxSize().imePadding()) {
         when (server.page) {
             ServerPage.Settings -> ServerSettings(server)
+            ServerPage.Send -> SendToServer(server)
+            ServerPage.Queue -> UploadQueue(server)
             ServerPage.Clients -> ServerClients(server) {
                 server.page = null
                 model.camera()
@@ -79,12 +81,16 @@ private fun ColumnScope.ServerClients(server: ServerModel, scan: () -> Unit) {
     Header(stringResource(R.string.server_clients), server::back) {
         TextButton({ server.page = ServerPage.Settings }) { Text(stringResource(R.string.settings)) }
     }
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()
+    ) { if (it.isNotEmpty()) server.importFiles(it) }
     var query by remember { mutableStateOf("") }
     Column(Modifier.weight(1f).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
             label = { Text(stringResource(R.string.api_search)) })
         PullToRefreshBox(server.refreshing, server::refresh, Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                server.sendError?.let { item { FailureMessage(it) } }
                 server.failure?.let { item { FailureMessage(it) } }
                 val rows = server.clients.filter { it.matches(query) }
                 if (rows.isEmpty() && !server.refreshing) item { Text(stringResource(R.string.api_empty), color = Muted) }
@@ -105,7 +111,20 @@ private fun ColumnScope.ServerClients(server: ServerModel, scan: () -> Unit) {
         }
         server.selected?.let {
             Text(it.name, color = Pine, fontWeight = FontWeight.Bold)
-            Primary(stringResource(R.string.new_batch), Symbol.Scan, scan)
+            if (server.sources.isEmpty()) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    TextButton({ picker.launch(supportedTypes.values.distinct().toTypedArray()) }) {
+                        Text(stringResource(R.string.api_files))
+                    }
+                    TextButton({ server.page = ServerPage.Queue }) { Text(stringResource(R.string.api_history)) }
+                }
+                Primary(stringResource(R.string.new_batch), Symbol.Scan, scan)
+            } else {
+                Primary(stringResource(R.string.api_continue), Symbol.Forward) { server.page = ServerPage.Send }
+            }
+        }
+        if (server.selected == null && server.queue.isNotEmpty()) {
+            TextButton({ server.page = ServerPage.Queue }) { Text(stringResource(R.string.api_history)) }
         }
         Spacer(Modifier.height(6.dp))
     }

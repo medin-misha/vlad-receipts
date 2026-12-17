@@ -1,10 +1,12 @@
 package dev.vlad.receipts
 
 import android.app.Application
+import android.net.Uri
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 
-internal enum class ServerPage { Settings, Clients }
+internal enum class ServerPage { Settings, Clients, Send, Queue }
 
 internal class ServerModel(private val app: Application, private val scope: CoroutineScope) {
     private val store = ServerStore(app)
@@ -20,14 +22,110 @@ internal class ServerModel(private val app: Application, private val scope: Coro
         private set
     val configured get() = store.account != null
 
-    fun open() {
-        page = if (configured) ServerPage.Clients else ServerPage.Settings
+    var sources by mutableStateOf<List<SourceFile>>(emptyList())
+    var scans by mutableStateOf(false)
+    var kind by mutableStateOf(DocumentKind.Receipt)
+    var note by mutableStateOf("")
+    var sendError by mutableStateOf<ApiFailure?>(null)
+    var queue by mutableStateOf<List<PendingBatch>>(emptyList())
+        private set
+    var preparing by mutableStateOf(false)
+        private set
+
+    init {
+        scope.launch {
+            Outbox.changes.collectLatest {
+                try {
+                    queue = withContext(Dispatchers.IO) { app.outbox().all() }
+                } catch (_: Exception) {
+                    sendError = ApiFailure(R.string.api_queue_error)
+                }
+            }
+        }
+        scope.launch(Dispatchers.IO) { runCatching { app.resumeUploads() } }
+    }
+
+    fun open(receipts: List<Receipt> = emptyList()) {
+        sources = receipts.map { SourceFile(it.uri, it.name, it.mimeType) }
+        scans = sources.isNotEmpty()
+        kind = DocumentKind.Receipt
+        note = ""
+        sendError = null
+        page = when {
+            !configured -> ServerPage.Settings
+            selected != null && scans -> ServerPage.Send
+            else -> ServerPage.Clients
+        }
+    }
+
+    fun importFiles(uris: List<Uri>) = prepare {
+        val files = withContext(Dispatchers.IO) { uris.map { app.contentResolver.source(it) } }
+        scans = false
+        sources = files
+        page = ServerPage.Send
+    }
+
+    private fun prepare(action: suspend () -> Unit) {
+        if (preparing) return
+        sendError = null
+        preparing = true
+        scope.launch {
+            try {
+                action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                sendError = e as? ApiFailure ?: ApiFailure(R.string.api_prepare_error)
+            } finally {
+                preparing = false
+            }
+        }
+    }
+
+    fun send() {
+        val client = selected ?: return
+        val account = store.account ?: return
+        val files = sources
+        val type = kind
+        val message = note
+        prepare {
+            val parts = withContext(Dispatchers.IO) {
+                app.outbox().prepare(account, client, type, message) { app.contentResolver.stage(it, files) }
+            }
+            sources = emptyList()
+            note = ""
+            kind = DocumentKind.Receipt
+            page = ServerPage.Queue
+            schedule(parts)
+        }
+    }
+
+    private suspend fun schedule(parts: List<PendingBatch>, retry: Boolean = false) {
+        try {
+            withContext(Dispatchers.IO) { parts.forEach { app.schedule(it, followUp = retry) } }
+        } catch (_: Exception) {
+            sendError = ApiFailure(R.string.api_queue_error)
+        }
+    }
+
+    fun retry(batch: PendingBatch) {
+        val client = selected ?: return
+        val account = store.account ?: return
+        if (!batch.stopped || batch.client.id != client.id || client !in clients) return
+        prepare {
+            val next = batch.copy(account = account, client = client, stopped = false, error = "", retryAt = 0)
+            withContext(Dispatchers.IO) { app.outbox().replace(batch, listOf(next)) }
+            schedule(listOf(next), retry = true)
+        }
     }
 
     fun back() {
-        if (saving) return
+        if (saving || preparing) return
+        sendError = null
         page = when (page) {
             ServerPage.Settings -> if (configured) ServerPage.Clients else null
+            ServerPage.Queue -> ServerPage.Clients
+            ServerPage.Send -> if (scans) null else ServerPage.Clients
             else -> null
         }
     }
@@ -40,7 +138,7 @@ internal class ServerModel(private val app: Application, private val scope: Coro
     private var sync: Job? = null
     fun refresh() {
         val account = store.account ?: return
-        if (refreshing || saving) return
+        if (refreshing || saving || preparing) return
         refreshing = true
         sync = scope.launch {
             try {

@@ -104,7 +104,7 @@ internal class IngestApi(
             val raw = response.body?.string().orEmpty().trimStart()
             if ((status in 300..399 && location?.endsWith(".cloudflareaccess.com") == true) ||
                 response.header("Content-Type").orEmpty().contains("text/html", true) || raw.startsWith("<")) {
-                throw ApiFailure(R.string.api_cloudflare)
+                throw ApiFailure(R.string.api_cloudflare, status = status, retryAt = retryAt)
             }
             val json = runCatching { JsonParser.parseString(raw) }.getOrNull()
             if (status != 200 && !(body != null && status == 201)) {
