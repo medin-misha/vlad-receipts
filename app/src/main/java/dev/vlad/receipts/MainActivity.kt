@@ -74,7 +74,7 @@ private fun ReceiptApp(model: ReceiptsModel) {
         Box(if (fullscreen) Modifier.fillMaxSize()
             else Modifier.fillMaxSize().windowInsetsPadding(contentInsets)) {
             when (current) {
-                Screen.Home, Screen.SeriesList -> Home(model, choosePhoto)
+                Screen.Home, Screen.SeriesList, Screen.Clients -> Home(model, choosePhoto)
                 is Screen.SeriesDetail -> SeriesDetailScreen(model, current.id)
                 Screen.Camera -> CameraScreen(model, choosePhoto)
                 is Screen.Review -> Review(model, current.scan, choosePhoto)

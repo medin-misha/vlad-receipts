@@ -43,6 +43,8 @@ val ReceiptColors = lightColorScheme(
 )
 
 enum class Symbol(val path: String) {
+    Client("M16 8a4 4 0 1 1 -8 0a4 4 0 1 1 8 0M4 21V19Q4 14 12 14Q20 14 20 19V21"),
+    Plus("M5 12H19M12 5V19"),
     Mail("M4 5H20Q22 5 22 7V17Q22 19 20 19H4Q2 19 2 17V7Q2 5 4 5ZM3 6L12 13L21 6"),
     Stack("M12 3L2 8L12 13L22 8ZM2 12L12 17L22 12M2 16L12 21L22 16"),
     Edit("M4 16L16 4Q17.5 2.5 19 4L20 5Q21.5 6.5 20 8L8 20L3 21ZM14 6L18 10"),

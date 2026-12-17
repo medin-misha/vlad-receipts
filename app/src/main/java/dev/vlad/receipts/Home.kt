@@ -56,16 +56,27 @@ fun Home(model: ReceiptsModel, choosePhoto: () -> Unit) {
         val showSeries = model.screen == Screen.SeriesList
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)
             .background(Leaf, RoundedCornerShape(18.dp)).padding(4.dp).selectableGroup()) {
-            listOf(stringResource(R.string.all_receipts), stringResource(R.string.batches)).forEachIndexed { index, label ->
-                val selected = showSeries == (index == 1)
+            listOf(Screen.Home to R.string.all_receipts, Screen.SeriesList to R.string.batches,
+                Screen.Clients to R.string.clients).forEach { (tab, label) ->
+                val selected = model.screen == tab
                 Box(Modifier.weight(1f).clip(RoundedCornerShape(15.dp))
                     .background(if (selected) Pine else Color.Transparent)
                     .selectable(selected, role = Role.Tab) {
-                        if (index == 1) model.showSeries() else if (showSeries) model.back()
+                        when (tab) {
+                            Screen.SeriesList -> model.showSeries()
+                            Screen.Clients -> model.showClients()
+                            else -> model.back()
+                        }
                     }.heightIn(min = 46.dp), contentAlignment = Alignment.Center) {
-                    Text(label, fontWeight = FontWeight.SemiBold, color = if (selected) Color.White else Pine)
+                    Text(stringResource(label), textAlign = TextAlign.Center, fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold, color = if (selected) Color.White else Pine)
                 }
             }
+        }
+        if (model.screen == Screen.Clients) {
+            ClientsTab()
+            Spacer(Modifier.height(10.dp))
+            return@Column
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             val receipts = model.receipts

@@ -16,6 +16,14 @@
     <string name="scanner_info">About the scanner</string>
     <string name="all_receipts">All receipts</string>
     <string name="batches">Batches</string>
+    <string name="clients">Clients</string>
+    <string name="client">Client</string>
+    <string name="add_client">Add client</string>
+    <string name="edit_client">Edit client</string>
+    <string name="delete_client">Delete client “%1$s”?</string>
+    <string name="client_email">Email</string>
+    <string name="empty_clients">No clients yet</string>
+    <string name="empty_clients_hint">Save a name and email address here to use when sending batches.</string>
     <string name="new_batch">New batch</string>
     <string name="scan_receipt">Scan receipt</string>
     <string name="how_to_scan">How to scan a receipt</string>
