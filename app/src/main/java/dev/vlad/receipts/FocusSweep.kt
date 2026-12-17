@@ -44,6 +44,12 @@ internal class FocusSweep private constructor(
     fun rotated(degrees: Int) = FocusSweep(targets.map { it.rotated(degrees) },
         start.rotated(degrees), end.rotated(degrees), horizontal xor (degrees % 180 != 0))
 
+    fun imagePaper(width: Int, height: Int): Paper {
+        if (!horizontal) return paper(width, height)
+        val box = paper(height, width)
+        return Paper(box.top, box.left, box.bottom, box.right)
+    }
+
     /** In the stacker's coordinates the long axis always runs down the image. */
     fun paper(width: Int, height: Int): Paper {
         val x1 = if (horizontal) start.y else start.x

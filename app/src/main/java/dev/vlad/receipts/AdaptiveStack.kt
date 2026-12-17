@@ -36,7 +36,7 @@ internal fun adaptiveStack(
             }
         }
         val image = composite ?: return best
-        val merged = automaticScan(image, checkFrame = false, retainAnalysis = true)
+        val merged = automaticScan(image, checkFrame = sweep == null, retainAnalysis = true, sweep = sweep)
         composite = null
         if (merged.quality == Quality.CLEAR && merged.score > 0 &&
             (best.quality != Quality.CLEAR || merged.score >= best.score)) {

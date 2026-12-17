@@ -211,6 +211,32 @@ class ScanPipelineTest {
         blurred.recycle()
     }
 
+    @Test fun compositeMustPassTheEndCheckEvenWithoutRedetectingPaper() {
+        assertTrue(OpenCvRuntime.available)
+        val frame = createBitmap(480, 1080)
+        val box = ReceiptDetector.Paper(110, 80, 310, 980)
+        val page = roll(900).scale(200, 900)
+        val canvas = Canvas(frame)
+        canvas.drawColor(Color.DKGRAY)
+        canvas.drawBitmap(page, 110f, 80f, null)
+        val plan = checkNotNull(FocusSweep.plan(frame.luma(), 480, 1080, box))
+        val header = Bitmap.createBitmap(page, 0, 0, 200, 190)
+        val mat = Mat()
+        try {
+            Utils.bitmapToMat(header, mat)
+            Imgproc.GaussianBlur(mat, mat, Size(9.0, 9.0), 1.6)
+            Utils.matToBitmap(mat, header)
+            canvas.drawBitmap(header, 110f, 80f, null)
+            assertEquals(Quality.CLEAR, Sharpness.check(frame.luma(), 480, 1080))
+            assertEquals(Quality.BLURRY, automaticScan(frame, checkFrame = false, sweep = plan).quality)
+        } finally {
+            mat.release()
+            header.recycle()
+            frame.recycle()
+            page.recycle()
+        }
+    }
+
     @Test fun automaticScanKeepsFullFrameForLocalOcr() {
         assertTrue(OpenCvRuntime.available)
         val source = createBitmap(720, 1440)

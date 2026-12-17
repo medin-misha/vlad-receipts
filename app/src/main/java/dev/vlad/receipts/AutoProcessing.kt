@@ -77,7 +77,9 @@ internal fun Bitmap.luma(): IntArray {
     return pixels.toLumaInPlace()
 }
 
-internal fun automaticScan(image: Bitmap, checkFrame: Boolean = true, retainAnalysis: Boolean = false): Scan {
+internal fun automaticScan(
+    image: Bitmap, checkFrame: Boolean = true, retainAnalysis: Boolean = false, sweep: FocusSweep? = null
+): Scan {
     val detail = DetailSample(image)
     val gray = detail.gray
     val w = detail.width
@@ -90,15 +92,17 @@ internal fun automaticScan(image: Bitmap, checkFrame: Boolean = true, retainAnal
     if (seen?.clipped == true) return Scan(image, Quality.CLIPPED, true)
     val base = Sharpness.check(gray, w, h)
     val sheet = seen?.box
-    val focus = if (sheet != null && seen.printed && sheet.width < w && sheet.height < h &&
-        !sheet.centerFocus(w, h) && image.height >= image.width && image.height >= 720) AdaptiveFocus() else null
+    val roll = sweep?.imagePaper(w, h) ?: seen?.focusArea ?: sheet?.takeIf { seen.printed && it.isLongRoll(w, h) }
+    val focus = if (roll != null && image.height >= image.width && image.height >= 720) AdaptiveFocus() else null
     if (base != Quality.CLEAR && !(base == Quality.BLURRY && focus != null)) return Scan(image, base, true)
     if (localGlare(gray, w, h)) return Scan(image, Quality.BRIGHT, true)
+    val quality = if (base == Quality.CLEAR && roll != null && blurryRollEnd(gray, w, h, roll))
+        Quality.BLURRY else base
     val text = TextSample(image)
     var retained = false
     return try {
         val zones = zoneQuality(text.gray(), focus)
-        val scan = Scan(image, if (zones.blurry) Quality.BLURRY else base, true, zones.score)
+        val scan = Scan(image, if (zones.blurry) Quality.BLURRY else quality, true, zones.score)
         scan.refocus = focus?.targets().orEmpty()
         if (retainAnalysis && scan.quality == Quality.CLEAR) {
             scan.analysis = text
@@ -106,7 +110,7 @@ internal fun automaticScan(image: Bitmap, checkFrame: Boolean = true, retainAnal
         }
         scan
     } catch (_: CvException) {
-        Scan(image, base, true)
+        Scan(image, quality, true)
     } finally {
         if (!retained) text.close()
     }.also { scan ->

@@ -65,8 +65,10 @@ data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean
             return processAutomatic(bitmap, fromCamera, retainAnalysis)
         }
 
-        internal fun processAutomatic(bitmap: Bitmap, fromCamera: Boolean, retainAnalysis: Boolean): Scan {
-            if (OpenCvRuntime.available) return automaticScan(bitmap, retainAnalysis = retainAnalysis)
+        internal fun processAutomatic(
+            bitmap: Bitmap, fromCamera: Boolean, retainAnalysis: Boolean, sweep: FocusSweep? = null
+        ): Scan {
+            if (OpenCvRuntime.available) return automaticScan(bitmap, retainAnalysis = retainAnalysis, sweep = sweep)
 
             return Scan(bitmap, inspect(bitmap), fromCamera)
         }

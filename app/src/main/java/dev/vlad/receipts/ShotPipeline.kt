@@ -15,15 +15,15 @@ import kotlinx.coroutines.launch
 private val photoWorker = Dispatchers.Default.limitedParallelism(1)
 
 /** Rank full-frame samples at the text-zone resolution before touching a large raster. */
-private fun assessJpeg(jpeg: ByteBuffer): ShotCandidate {
+private fun assessJpeg(jpeg: ByteBuffer, sweep: FocusSweep?, reduce: Boolean): ShotCandidate {
     var reduced = false
     val source = ImageDecoder.createSource(jpeg.duplicate())
     val bitmap = Scan.bitmap(source, native = OpenCvRuntime.available) { side ->
-        reduced = side > TEXT_SIZE
-        minOf(side, TEXT_SIZE)
+        reduced = reduce && side > TEXT_SIZE
+        if (reduced) TEXT_SIZE else side
     }
     // At or below the cap this is already the final image, including its OCR sample.
-    val scan = Scan.processAutomatic(bitmap, fromCamera = true, retainAnalysis = !reduced)
+    val scan = Scan.processAutomatic(bitmap, fromCamera = true, retainAnalysis = !reduced, sweep = sweep)
     return ShotCandidate(scan, if (reduced) jpeg else null, jpeg)
 }
 
@@ -33,10 +33,8 @@ internal data class ExposurePlan(val retry: Boolean, val targets: List<FocusTarg
 internal class ShotPipeline(
     private val scope: CoroutineScope,
     sweep: FocusSweep? = null,
-    fullDecode: (ByteBuffer) -> Scan = {
-        Scan.decode(ImageDecoder.createSource(it), fromCamera = true, automatic = true, retainAnalysis = true)
-    },
-    assess: (ByteBuffer) -> ShotCandidate = ::assessJpeg
+    fullDecode: (ByteBuffer) -> Scan = { assessJpeg(it, sweep, reduce = false).scan },
+    assess: (ByteBuffer) -> ShotCandidate = { assessJpeg(it, sweep, reduce = true) }
 ) {
     private val plan = CompletableDeferred<ExposurePlan>()
     private val frames = Channel<ByteBuffer>(capacity = 4)
