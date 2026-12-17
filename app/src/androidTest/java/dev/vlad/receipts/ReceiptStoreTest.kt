@@ -30,39 +30,6 @@ class ReceiptStoreTest {
         )).use { rows -> buildSet { while (rows.moveToNext()) add(rows.getLong(0)) } }
     }
 
-    @Test fun jpegEnhancesPrintOnceAcrossStripsAndRotationCorrections() = runBlocking {
-        val paper = Color.rgb(232, 232, 232)
-        val ink = Color.rgb(152, 152, 152)
-        val image = createBitmap(240, 392).apply { eraseColor(paper) }
-        Canvas(image).drawRect(80f, 20f, 85f, 372f, Paint().apply { color = ink })
-        try {
-            for (rotation in listOf(0, 90)) {
-                val uri = store.save(image, beforePublish = {
-                    assertEquals(ink, image.getPixel(82, 128))
-                    rotation
-                })
-                try {
-                    val saved = store.preview(store.list().single { it.uri == uri })
-                    try {
-                        fun level(x: Int, y: Int) = Color.red(if (rotation == 0) saved.getPixel(x, y)
-                            else saved.getPixel(image.height - 1 - y, x))
-                        for (y in listOf(62, 127, 128, 255, 256, 350)) {
-                            assertEquals(232.0, level(50, y).toDouble(), 3.0)
-                            assertEquals(132.0, level(82, y).toDouble(), 3.0)
-                        }
-                        assertEquals(ink, image.getPixel(82, 128))
-                    } finally {
-                        saved.recycle()
-                    }
-                } finally {
-                    resolver.delete(uri, null, null)
-                }
-            }
-        } finally {
-            image.recycle()
-        }
-    }
-
     @Test fun reviewAndJpegKeepASmallMarginOnAllSides() = runBlocking {
         val image = createBitmap(720, 1200).apply { eraseColor(Color.DKGRAY) }
         val canvas = Canvas(image)

@@ -25,36 +25,6 @@ data class Receipt(val uri: Uri, val name: String, val timestamp: Long, val byte
 private const val JPEG = "image/jpeg"
 private const val PDF = "application/pdf"
 
-/** OCR may still be reading the source. Keep only the output and two small
- * strip buffers, even for a stitched receipt. */
-private suspend fun Bitmap.forJpeg(): Bitmap {
-    val radius = (minOf(width, height) / 90).coerceIn(6, 24)
-    if (minOf(width, height) <= 2 * radius) return this
-    val rows = 128
-    var pending: Bitmap? = null
-    try {
-        val pixels = IntArray(width * (rows + 2 * radius))
-        val gray = IntArray(pixels.size)
-        val result = createBitmap(width, height)
-        pending = result
-        for (y in 0 until height step rows) {
-            currentCoroutineContext().ensureActive()
-            val count = minOf(rows, height - y)
-            val top = maxOf(0, y - radius)
-            val read = minOf(height, y + count + radius) - top
-            getPixels(pixels, 0, width, 0, top, width, read)
-            enhancePrint(pixels, gray, width, read, radius)
-            result.setPixels(pixels, (y - top) * width, width, 0, y, width, count)
-        }
-        return result.also { pending = null }
-    } catch (_: OutOfMemoryError) {
-        // Keep the photo if the device cannot fit a second raster.
-        return this
-    } finally {
-        pending?.recycle()
-    }
-}
-
 /** Raster dimensions for the viewer. PDF page dimensions are in points. */
 internal fun previewSize(width: Int, height: Int, heapBytes: Long): Pair<Int, Int> {
     require(width > 0 && height > 0 && heapBytes > 0)
@@ -117,9 +87,9 @@ class ReceiptStore(private val resolver: ContentResolver) {
         }
         val uri = checkNotNull(resolver.insert(collection, values))
         try {
-            fun encode(photo: Bitmap, rotation: Int) {
+            fun encode(rotation: Int) {
                 val upright = try {
-                    photo.turned(rotation)
+                    bitmap.turned(rotation)
                 } catch (error: OutOfMemoryError) {
                     throw IllegalStateException("Insufficient memory to rotate photo", error)
                 }
@@ -128,19 +98,14 @@ class ReceiptStore(private val resolver: ContentResolver) {
                         check(upright.compress(Bitmap.CompressFormat.JPEG, 95, output))
                     }
                 } finally {
-                    if (upright !== photo) upright.recycle()
+                    if (upright !== bitmap) upright.recycle()
                 }
             }
-            // Both encodes start from the same enhanced pixels, even if OCR
-            // corrects the expected rotation after the first write.
-            val photo = bitmap.forJpeg()
-            try {
-                encode(photo, expectedRotation)
-                val actualRotation = beforePublish()
-                if (actualRotation != expectedRotation) encode(photo, actualRotation)
-            } finally {
-                if (photo !== bitmap) photo.recycle()
-            }
+            // Prepare the common case during OCR. When the paper turns between
+            // shots, replace the pending JPEG from the original pixels, never a JPEG decode.
+            encode(expectedRotation)
+            val actualRotation = beforePublish()
+            if (actualRotation != expectedRotation) encode(actualRotation)
             currentCoroutineContext().ensureActive()
             val ready = ContentValues().apply { put(MediaColumns.IS_PENDING, 0) }
             check(resolver.update(uri, ready, null, null) == 1)
