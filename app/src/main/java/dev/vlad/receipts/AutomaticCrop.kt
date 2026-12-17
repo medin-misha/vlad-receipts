@@ -13,6 +13,7 @@ internal fun Paper.scaleOut(w: Int, h: Int, width: Int, height: Int) = Paper(
 /** ML Kit sees an upright, possibly reduced bitmap. Undo the rotation before scaling. */
 internal fun Paper.unrotate(w: Int, h: Int, angle: Int, width: Int, height: Int): Paper = when (angle) {
     90 -> Paper(top, w - right, bottom, w - left).scaleOut(h, w, width, height)
+    180 -> Paper(w - right, h - bottom, w - left, h - top).scaleOut(w, h, width, height)
     270 -> Paper(h - bottom, left, h - top, right).scaleOut(h, w, width, height)
     else -> scaleOut(w, h, width, height)
 }

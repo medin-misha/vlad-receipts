@@ -4,12 +4,13 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** ML Kit reports the text direction in source coordinates, in clockwise degrees. */
-internal fun readingRotation(angles: List<Float>): Int {
+internal fun readingRotation(angles: List<Float>, fallback: Int = 90): Int {
     val votes = IntArray(4)
     for (angle in angles) {
         if (angle.isFinite()) votes[(-angle / 90f).roundToInt().mod(4)]++
     }
-    return if (votes.sum() == 0) 90 else votes.indices.maxBy { votes[it] } * 90
+    val best = votes.indices.maxBy { votes[it] }
+    return if (votes[best] * 2 > votes.sum()) best * 90 else fallback
 }
 
 /** Positions in screen pixels. Width fit is the reading size, including for very tall paper. */

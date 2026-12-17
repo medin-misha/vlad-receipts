@@ -17,7 +17,7 @@ class OcrPlanTest {
             assertEquals(0, upright.angles.first())
             assertFalse(upright.faint)
             val rotated = ocrPlan(page(w, h, true), w, h)
-            assertEquals(listOf(90, 270, 0), rotated.angles)
+            assertEquals(listOf(90, 270, 0, 180), rotated.angles)
         }
     }
 
@@ -37,7 +37,7 @@ class OcrPlanTest {
 
     @Test fun uninformativeWideImageRetainsRotationsAndWorksWithoutOpenCv() {
         val plan = ocrPlan(IntArray(160 * 120) { 210 }, 160, 120)
-        assertEquals(listOf(0, 90, 270), plan.angles)
+        assertEquals(listOf(0, 90, 270, 180), plan.angles)
         assertEquals(listOf(OcrPass(true, OcrInk.COLOR), OcrPass(false, OcrInk.COLOR)),
             plan.passes(canReduce = true, filters = false))
         assertEquals(listOf(OcrPass(false, OcrInk.COLOR)), plan.passes(canReduce = false, filters = false))
@@ -45,10 +45,11 @@ class OcrPlanTest {
 
     @Test fun sessionHintOnlyBreaksSidewaysTiesAndThinRollsKeepResolution() {
         val rotated = ocrPlan(page(240, 160, true), 240, 160)
-        assertEquals(listOf(270, 90, 0), rotated.prefer(270).angles)
+        assertEquals(listOf(270, 90, 0, 180), rotated.prefer(270).angles)
         assertSame(rotated, rotated.prefer(0))
         val upright = ocrPlan(page(240, 160, false), 240, 160)
         assertSame(upright, upright.prefer(270))
+        assertEquals(listOf(180, 0, 90, 270), upright.prefer(180).angles)
         assertTrue(quickOcrFits(860, 1700))
         assertFalse(quickOcrFits(320, 1700))
         assertFalse(quickOcrFits(1700, 320))

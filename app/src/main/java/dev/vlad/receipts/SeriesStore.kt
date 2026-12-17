@@ -88,9 +88,9 @@ class SeriesStore(context: Context, private val files: ReceiptStore) :
     /** Commit the new file and its membership before attempting to remove the old file. */
     suspend fun save(
         image: Bitmap, series: ReceiptSeries, replace: SeriesItem?,
-        beforePublish: suspend () -> Unit = {}
+        expectedRotation: Int = 0, beforePublish: suspend () -> Int = { expectedRotation }
     ): Boolean {
-        files.save(image, beforePublish) { newUri ->
+        files.save(image, expectedRotation, beforePublish) { newUri ->
             writableDatabase.transaction {
                 if (replace == null) {
                     execSQL("INSERT OR IGNORE INTO series(id,created,title,auto) VALUES(?,?,?,?)",

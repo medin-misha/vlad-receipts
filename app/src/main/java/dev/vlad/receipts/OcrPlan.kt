@@ -6,9 +6,10 @@ internal const val QUICK_TEXT_SIZE = 1200
 internal enum class OcrInk { COLOR, ENHANCED, BINARY }
 internal data class OcrPass(val small: Boolean, val ink: OcrInk)
 internal data class OcrPlan(val angles: List<Int>, val faint: Boolean) {
-    // Projection estimates the line axis, but cannot distinguish left from right.
+    // Projection finds the line axis. The previous receipt can break a 180° tie.
     fun prefer(previous: Int?): OcrPlan =
-        if (previous == 270 && angles.first() == 90) copy(angles = listOf(270, 90, 0)) else this
+        if (previous != null && previous in angles && previous == angles.first() + 180)
+            copy(angles = listOf(previous) + (angles - previous)) else this
 
     fun passes(canReduce: Boolean, filters: Boolean): List<OcrPass> = buildList {
         // Try the most likely orientation at low cost. All fallbacks use the
@@ -52,9 +53,9 @@ internal fun ocrPlan(gray: IntArray, w: Int, h: Int): OcrPlan {
     val vertical = energy(columns, h)
     // The line axis does not distinguish clockwise from counterclockwise.
     val angles = when {
-        vertical > horizontal * 1.3 -> listOf(90, 270, 0)
-        w > h -> listOf(0, 90, 270)
-        else -> listOf(0)
+        vertical > horizontal * 1.3 -> listOf(90, 270, 0, 180)
+        w > h -> listOf(0, 90, 270, 180)
+        else -> listOf(0, 180)
     }
     // Fewer than 2% strong transitions: prioritize local contrast enhancement.
     val faint = samples > 0 && strong * 50 < samples

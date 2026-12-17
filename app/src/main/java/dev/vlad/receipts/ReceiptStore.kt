@@ -15,6 +15,8 @@ import androidx.core.graphics.createBitmap
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 data class Receipt(val uri: Uri, val name: String, val timestamp: Long, val bytes: Long, val mimeType: String) {
     val isPhoto get() = mimeType == JPEG
@@ -73,7 +75,8 @@ class ReceiptStore(private val resolver: ContentResolver) {
     }
 
     suspend fun save(
-        bitmap: Bitmap, beforePublish: suspend () -> Unit = {},
+        bitmap: Bitmap, expectedRotation: Int = 0,
+        beforePublish: suspend () -> Int = { expectedRotation },
         onPublished: (Uri) -> Unit = {}
     ): Uri {
         val values = ContentValues().apply {
@@ -84,11 +87,26 @@ class ReceiptStore(private val resolver: ContentResolver) {
         }
         val uri = checkNotNull(resolver.insert(collection, values))
         try {
-            checkNotNull(resolver.openOutputStream(uri)).use { output ->
-                check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, output))
+            fun encode(rotation: Int) {
+                val upright = try {
+                    bitmap.turned(rotation)
+                } catch (error: OutOfMemoryError) {
+                    throw IllegalStateException("Insufficient memory to rotate photo", error)
+                }
+                try {
+                    checkNotNull(resolver.openOutputStream(uri, "wt")).use { output ->
+                        check(upright.compress(Bitmap.CompressFormat.JPEG, 95, output))
+                    }
+                } finally {
+                    if (upright !== bitmap) upright.recycle()
+                }
             }
-            // Keep the row invisible until OCR and the duplicate check have passed.
-            beforePublish()
+            // Prepare the common case during OCR. When the paper turns between
+            // shots, replace the pending JPEG from the original pixels, never a JPEG decode.
+            encode(expectedRotation)
+            val actualRotation = beforePublish()
+            if (actualRotation != expectedRotation) encode(actualRotation)
+            currentCoroutineContext().ensureActive()
             val ready = ContentValues().apply { put(MediaColumns.IS_PENDING, 0) }
             check(resolver.update(uri, ready, null, null) == 1)
             onPublished(uri)

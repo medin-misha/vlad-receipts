@@ -43,10 +43,11 @@ class AutomaticCropTest {
         assertNull(frame.copy(mask = mask.copy(top = 0)).confirmedCrop(w, h, text))
     }
 
-    @Test fun recognitionCoordinatesUndoReductionAndBothQuarterTurns() {
+    @Test fun recognitionCoordinatesUndoReductionAndAllTurns() {
         val expected = Paper(300, 150, 2100, 1425)
         assertEquals(expected, Paper(100, 50, 700, 475).unrotate(800, 600, 0, 2400, 1800))
         assertEquals(expected, Paper(125, 100, 550, 700).unrotate(600, 800, 90, 2400, 1800))
+        assertEquals(expected, Paper(100, 125, 700, 550).unrotate(800, 600, 180, 2400, 1800))
         assertEquals(expected, Paper(50, 100, 475, 700).unrotate(600, 800, 270, 2400, 1800))
     }
 }

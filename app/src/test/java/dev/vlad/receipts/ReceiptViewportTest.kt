@@ -10,6 +10,9 @@ class ReceiptViewportTest {
         assertEquals(0, readingRotation(listOf(1f, -3f)))
         assertEquals(180, readingRotation(listOf(-179f, 179f)))
         assertEquals(90, readingRotation(emptyList()))
+        assertEquals(0, readingRotation(listOf(Float.NaN), fallback = 0))
+        assertEquals(0, readingRotation(listOf(180f, 90f), fallback = 0))
+        assertEquals(180, readingRotation(listOf(-179f, 180f, 1f), fallback = 0))
     }
 
     @Test fun rotatedPaperFitsWidthAndStartsAtTop() {

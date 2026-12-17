@@ -155,6 +155,13 @@ internal fun readAutomatic(
     scan: Scan, client: TextRecognizer, debug: CameraDebugLog? = null, previousAngle: Int? = null
 ): ReceiptText.Signature? = (scan.takeAnalysis() ?: TextSample(scan.image)).use { full ->
     val image = scan.image
+    // ML Kit may read rotated text directly. Its line angles are relative to
+    // the OCR sample, while the archive needs the turn from the original JPEG.
+    fun recordDirection(lines: List<Text.Line>, angle: Int) {
+        val correction = readingRotation(lines.map { it.angle }, fallback = 0)
+        scan.readAngle = (angle + correction) % 360
+        debug?.record("JPEG orientation ${scan.readAngle} degrees")
+    }
     val box = scan.crop?.sourceBounds
     // Try one bounded pass only when it removes substantial background. A weak
     // contour or a failed read always retains the full-frame recognition path.
@@ -163,15 +170,15 @@ internal fun readAutomatic(
         minOf(box.width, box.height) * TEXT_SIZE >= 32 * maxOf(box.width, box.height)) {
         val region = try { TextSample(image, box) } catch (_: OutOfMemoryError) { null }
         region?.use {
-            val result = recognizeText(it, client, debug, previousAngle, regionOnly = true) { _, _, _, angle ->
+            val result = recognizeText(it, client, debug, previousAngle, regionOnly = true) { lines, _, _, angle ->
                 // Partial OCR must never authorize an otherwise unverified archive crop.
-                scan.readAngle = angle
+                recordDirection(lines, angle)
             }
             if (result != null) return result
         }
     }
     recognizeText(full, client, debug, previousAngle) { lines, w, h, angle ->
-        scan.readAngle = angle
+        recordDirection(lines, angle)
         // Only geometry survives recognition. The writer reads it after approval.
         val boxes = lines.mapNotNull { it.boundingBox }
         if (boxes.size == lines.size) {

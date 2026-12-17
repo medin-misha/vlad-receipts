@@ -42,10 +42,7 @@ data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean
         return copy(image = photo)
     }
 
-    fun rotated() = copy(
-        image = Bitmap.createBitmap(image, 0, 0, image.width, image.height,
-            Matrix().apply { postRotate(90f) }, true)
-    )
+    fun rotated() = copy(image = image.turned(90))
 
     companion object {
         internal fun bitmap(
@@ -95,6 +92,14 @@ data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean
             }
         }
     }
+}
+
+/** A quarter turn rearranges pixels without scaling or interpolating the print. */
+internal fun Bitmap.turned(degrees: Int): Bitmap {
+    if (degrees == 0) return this
+    require(degrees == 90 || degrees == 180 || degrees == 270)
+    return Bitmap.createBitmap(this, 0, 0, width, height,
+        Matrix().apply { setRotate(degrees.toFloat()) }, false)
 }
 
 /** The fast path can encode during recognition. Only ambiguous frames wait for

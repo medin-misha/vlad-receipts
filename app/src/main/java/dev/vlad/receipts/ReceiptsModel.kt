@@ -185,7 +185,7 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
         resetFeedback()
         // Each section passed its own quality check before it was joined.
         process(text(R.string.checking), text(R.string.photo_error)) {
-            Screen.Review(Scan(image, Quality.CLEAR, true).forReview())
+            Screen.Review(cameraReview(Scan(image, Quality.CLEAR, true)))
         }
     }
 
@@ -353,7 +353,7 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
             try {
                 if (mode == CaptureMode.STACK) {
                     val (pair, merged) = withContext(Dispatchers.Default) { focusPair(frames) }
-                    screen = Screen.Review(withContext(Dispatchers.Default) { pair.forReview() })
+                    screen = Screen.Review(withContext(Dispatchers.Default) { cameraReview(pair) })
                     message = text(if (merged) R.string.stack_merged else R.string.stack_single)
                     return@launch
                 }
@@ -376,7 +376,7 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
                 if (automatic) temporary = scan
                 if (!automatic) {
                     scan.takeAnalysis()?.close()
-                    screen = Screen.Review(withContext(Dispatchers.Default) { scan.forReview() })
+                    screen = Screen.Review(withContext(Dispatchers.Default) { cameraReview(scan) })
                 } else if (scan.quality != Quality.CLEAR) {
                     if (scan.quality == Quality.BLURRY) debug?.record("Blur: ${scan.blurSource ?: "detail"}")
                     val hint = if (scan.quality == Quality.BLURRY) R.string.auto_blurry_hint
@@ -385,19 +385,22 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     timing?.reading(SystemClock.elapsedRealtime())
                     busy = text(R.string.recognizing)
+                    val previousAngle = lastReadAngle
                     val result = try {
                         saveAutomatic(
                             archive, lastReceipt,
                             read = {
-                                val angle = lastReadAngle
                                 withContext(Dispatchers.Default) {
-                                    readAutomatic(scan, recognizer.value, debug, angle)
+                                    readAutomatic(scan, recognizer.value, debug, previousAngle)
                                 }
                             },
                             write = { approval ->
                                 val photo = scan.automaticPhoto(approval, debug)
                                 try {
-                                    seriesStore.save(photo, active, null, beforePublish = approval)
+                                    seriesStore.save(photo, active, null, expectedRotation = previousAngle ?: 0) {
+                                        approval()
+                                        checkNotNull(scan.readAngle)
+                                    }
                                 } finally {
                                     if (photo !== scan.image) photo.recycle()
                                 }
@@ -485,20 +488,44 @@ class ReceiptsModel(application: Application) : AndroidViewModel(application) {
     suspend fun preview(receipt: Receipt): Bitmap =
         withContext(archive) { store.preview(receipt) }
 
-    // A receipt may be sideways. Only rotate the on-screen copy.
+    // Apply the suggestion once, before the editor opens. Save always honors
+    // the final image the user sees, including any subsequent manual rotation.
+    private fun cameraReview(scan: Scan): Scan {
+        val review = scan.forReview()
+        if (review.quality != Quality.CLEAR) return review
+        return try {
+            val angle = textDirection(review.image, fallback = 0)
+            if (angle == 0) review else review.copy(image = review.image.turned(angle)).also {
+                review.release()
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            review
+        } catch (_: OutOfMemoryError) {
+            review
+        }
+    }
+
+    private fun textDirection(image: Bitmap, fallback: Int): Int {
+        val side = maxOf(image.width, image.height)
+        val sample = if (side <= 1280) image else image.scale(
+            (1280 * image.width / side).coerceAtLeast(1), (1280 * image.height / side).coerceAtLeast(1))
+        return try {
+            if (minOf(sample.width, sample.height) < 32) return fallback
+            val result = Tasks.await(recognizer.value.process(InputImage.fromBitmap(sample, 0)))
+            val lines = result.textBlocks.flatMap { it.lines }
+            if (lines.size < 2 && fallback == 0) return 0
+            readingRotation(lines.map { it.angle }, fallback)
+        } finally {
+            if (sample !== image) sample.recycle()
+        }
+    }
+
+    // Existing wide documents are adjusted for display only.
     suspend fun viewingAngle(image: Bitmap): Int {
         if (image.width <= image.height) return 0
-        return withContext(Dispatchers.IO) {
-            val client = recognizer.value
-            val sample = if (image.width <= 1280) image else
-                image.scale(1280, (1280 * image.height / image.width).coerceAtLeast(1))
-            try {
-                val result = Tasks.await(client.process(InputImage.fromBitmap(sample, 0)))
-                readingRotation(result.textBlocks.flatMap { block -> block.lines.map { it.angle } })
-            } finally {
-                if (sample !== image) sample.recycle()
-            }
-        }
+        return withContext(Dispatchers.IO) { textDirection(image, fallback = 90) }
     }
 
     fun rename(series: ReceiptSeries, item: SeriesItem?, title: String) =
