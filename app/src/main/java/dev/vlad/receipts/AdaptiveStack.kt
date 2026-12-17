@@ -12,21 +12,25 @@ import org.opencv.core.Mat
 import org.opencv.imgproc.Imgproc
 
 /** Keep the best original intact until the composite itself passes the normal checks. */
-internal fun adaptiveStack(best: Scan, donor: Scan, sweep: FocusSweep? = null): Scan {
+internal fun adaptiveStack(
+    best: Scan, donors: MutableList<Scan>, sweep: FocusSweep, checkFrame: Boolean
+): Scan {
     var composite: Bitmap? = null
     try {
-        val image = try {
-            donor.takeAnalysis()?.close()
-            donor.detail = null
-            val outline = best.outline
-            val detected = outline?.paper?.takeIf { sweep == null && it.isLongRoll(outline.w, outline.h) }
-                ?.scaleOut(outline.w, outline.h, best.image.width, best.image.height)
-            sharperBands(best.image, donor.image, sweep, detected) ?: return best
-        } finally {
-            donor.release()
+        // A two-frame intermediate may still have a soft end. Check quality
+        // only after every available exposure has contributed its sharp bands.
+        while (donors.isNotEmpty()) {
+            val donor = donors.removeAt(0)
+            try {
+                val improved = sharperBands(composite ?: best.image, donor.image, sweep) ?: continue
+                composite?.recycle()
+                composite = improved
+            } finally {
+                donor.release()
+            }
         }
-        composite = image
-        val merged = automaticScan(image, checkFrame = sweep == null, retainAnalysis = true,
+        val image = composite ?: return best
+        val merged = automaticScan(image, checkFrame = checkFrame, retainAnalysis = true,
             sweep = sweep, aligned = best.outline)
         composite = null
         if (merged.quality == Quality.CLEAR && merged.score > 0 &&

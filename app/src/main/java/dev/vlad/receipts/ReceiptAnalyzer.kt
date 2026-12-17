@@ -102,7 +102,7 @@ internal class ReceiptAnalyzer(private val lens: LensMonitor) : ImageAnalysis.An
             if (!current.automatic || current.zoom?.framing == true) {
                 val box = seen.focusArea ?: seen.box
                 val sweep = if (!current.automatic && seen.printed && !seen.clipped && box != null)
-                    FocusSweep.plan(gray, w, h, box) else null
+                    FocusSweep.plan(gray, w, h, box, rotation = rotation) else null
                 current.updateSweep(now, sweep, rotation)
                 val outline = viewport.outline(gray, seen)
                 current.lastState = AutoShutter.State.SEARCHING
@@ -120,7 +120,7 @@ internal class ReceiptAnalyzer(private val lens: LensMonitor) : ImageAnalysis.An
                 current.trace = current.debug?.let { CameraTrace() }
             }
             current.rotation = rotation
-            val status = shutter.update(gray, w, h, seen, now, reading)
+            val status = shutter.update(gray, w, h, seen, now, reading, rotation)
             current.updateSweep(now, shutter.focus?.sweep, rotation)
             current.paper = seen.visible || seen.printed
             val newFocus = shutter.focus !== current.lastFocus

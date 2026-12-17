@@ -7,7 +7,7 @@ internal data class ZoneQuality(val blurry: Boolean, val score: Double)
 
 /** Frame luminance with the longer edge at most 1700 px, after Sharpness.check. */
 internal fun zoneQuality(
-    gray: Mat, focus: AdaptiveFocus? = null, area: ReceiptDetector.Paper? = null
+    gray: Mat, area: ReceiptDetector.Paper? = null
 ): ZoneQuality {
     require(!gray.empty() && gray.type() == CvType.CV_8UC1)
     // Skip the outer edges of the frame. A narrow roll may need just one column.
@@ -24,11 +24,7 @@ internal fun zoneQuality(
         for (row in 0 until y.lastIndex) for (col in 0 until x.lastIndex) {
             val tile = gray.submat(y[row], y[row + 1], x[col], x[col + 1])
             try {
-                val edges = buffers.directionalEdges(tile)
-                val laplacian = buffers.laplacianVariance(tile)
-                val soft = zones.add(edges, laplacian)
-                focus?.add((x[col] + x[col + 1]) / (2f * gray.cols()),
-                    (y[row] + y[row + 1]) / (2f * gray.rows()), zoneScore(edges, laplacian), soft)
+                zones.add(buffers.directionalEdges(tile), buffers.laplacianVariance(tile))
             } finally {
                 tile.release()
             }
@@ -57,9 +53,9 @@ internal class TextZones {
     private var weakY = 0
     private var soft = 0
 
-    fun add(edges: DirectionalEdges, laplacian: Double): Boolean {
+    fun add(edges: DirectionalEdges, laplacian: Double) {
         val score = zoneScore(edges, laplacian)
-        if (score == 0.0) return false
+        if (score == 0.0) return
         scores.add(score)
         val weak = minOf(edges.x, edges.y)
         val strong = maxOf(edges.x, edges.y)
@@ -67,9 +63,7 @@ internal class TextZones {
             if (edges.x < edges.y) weakX++ else weakY++
         } else if (strong < 48 && weak < 38 && laplacian < .18 * edges.energy) {
             soft++
-            return true
         }
-        return false
     }
 
     fun quality(): ZoneQuality {

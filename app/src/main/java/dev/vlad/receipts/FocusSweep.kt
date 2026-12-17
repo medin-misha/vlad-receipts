@@ -29,14 +29,14 @@ internal fun Paper.hasDistributedInk(gray: IntArray, w: Int): Boolean {
 }
 
 /** Coordinates refer to the shared CameraX crop. The first target is metered
- * during stabilization. A failed first lock starts the next pass elsewhere. */
+ * during stabilization. Retries stay within the same third of the paper. */
 internal class FocusSweep private constructor(
     val targets: List<FocusTarget>,
     private val start: FocusTarget,
     private val end: FocusTarget,
     val horizontal: Boolean
 ) {
-    // Keep metering local to the selected print within each half.
+    // Keep metering local to the selected print within each third.
     val meterSize: Float get() {
         val dx = abs(end.x - start.x)
         val dy = abs(end.y - start.y)
@@ -66,13 +66,21 @@ internal class FocusSweep private constructor(
 
     suspend fun capture(
         firstLocked: Boolean, active: () -> Boolean, progress: (Int) -> Unit,
-        focus: suspend (FocusTarget) -> FocusResult?, expose: suspend () -> Boolean
+        focus: suspend (FocusTarget) -> FocusResult?, expose: suspend () -> Boolean,
+        firstPhoto: FocusTarget? = null
     ): Boolean {
-        var received = false
-        for ((index, target) in targets.withIndex()) {
+        // A roll first detected on the JPEG already has one exposure.
+        val covered = firstPhoto?.let { point ->
+            targets.minBy { if (horizontal) abs(it.x - point.x) else abs(it.y - point.y) }
+        }
+        var received = covered != null
+        var step = if (received) 1 else 0
+        for (target in targets) {
+            if (target == covered) continue
             if (!active()) break
-            progress(index + 1)
-            if (!firstLocked || index > 0) {
+            step++
+            progress(step)
+            if (!firstLocked || step > 1) {
                 when (focus(target)) {
                     FocusResult.UNSUPPORTED -> break
                     FocusResult.SUCCESS -> if (!active()) break
@@ -85,22 +93,26 @@ internal class FocusSweep private constructor(
     }
 
     companion object {
-        fun plan(gray: IntArray, w: Int, h: Int, box: Paper, avoid: FocusTarget? = null): FocusSweep? {
+        const val AREAS = 3
+
+        fun plan(
+            gray: IntArray, w: Int, h: Int, box: Paper, avoid: FocusTarget? = null, rotation: Int = 0
+        ): FocusSweep? {
             if (!box.isLongRoll(w, h)) return null
             val horizontal = box.width > box.height
             val length = maxOf(box.width, box.height)
-            // Search the inner 60% of each half, away from the rim and the shared seam.
-            val points = List(2) { index ->
-                val from = length * (index * 5 + 1) / 10
-                val to = length * (index * 5 + 4) / 10
+            // Order in the viewfinder before locking the first point in sensor coordinates.
+            val reverse = rotation == 180 || rotation == (if (horizontal) 270 else 90)
+            val points = List(AREAS) { step ->
+                val index = if (reverse) AREAS - 1 - step else step
+                // Search the inner 60% of each third, away from the edges and seams.
+                val from = length * (index * 5 + 1) / (AREAS * 5)
+                val to = length * (index * 5 + 4) / (AREAS * 5)
                 val band = if (horizontal) box.copy(left = box.left + from, right = box.left + to)
                     else box.copy(top = box.top + from, bottom = box.top + to)
-                FocusTarget.locate(gray, w, h, band, preferCenter = false)
+                FocusTarget.locate(gray, w, h, band, if (step == 0) avoid else null, preferCenter = false)
             }
-            // Start a retry on the opposite half even if the strongest stroke moved.
-            val reverse = avoid != null && if (horizontal) avoid.x * w < box.left + length / 2f
-                else avoid.y * h < box.top + length / 2f
-            return FocusSweep(if (reverse) points.reversed() else points,
+            return FocusSweep(points,
                 FocusTarget(box.left.toFloat() / w, box.top.toFloat() / h),
                 FocusTarget(box.right.toFloat() / w, box.bottom.toFloat() / h), horizontal)
         }

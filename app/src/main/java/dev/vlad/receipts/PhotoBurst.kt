@@ -62,17 +62,15 @@ private suspend fun expose(
 internal suspend fun takeAutoBurst(
     camera: LifecycleCameraController, active: () -> Boolean,
     view: androidx.camera.view.PreviewView, resetLock: () -> Unit,
-    pipeline: ShotPipeline, timing: CaptureClock
+    pipeline: ShotPipeline, timing: CaptureClock, firstTarget: FocusTarget, progress: (Int) -> Unit
 ) {
     val executor = view.context.mainExecutor
     val first = expose(camera, executor, active, timing) ?: return
-    val target = pipeline.assessFirst(first) ?: return
+    val sweep = pipeline.assessFirst(first) ?: return
     if (!active()) return
     resetLock()
     try {
-        if (focusArea(camera, view, target, null, timing) == FocusResult.SUCCESS) {
-            expose(camera, executor, active, timing)?.let(pipeline::offer)
-        }
+        takeFocusSweep(camera, view, sweep, true, active, pipeline, timing, firstTarget, progress)
     } finally {
         if (active()) camera.cameraControl?.cancelFocusAndMetering()
     }
@@ -83,20 +81,17 @@ internal suspend fun takeAutoBurst(
 internal suspend fun takeFocusSweep(
     camera: LifecycleCameraController, view: androidx.camera.view.PreviewView,
     sweep: FocusSweep, automatic: Boolean, active: () -> Boolean,
-    pipeline: ShotPipeline, timing: CaptureClock?, progress: (Int) -> Unit
+    pipeline: ShotPipeline, timing: CaptureClock?, firstPhoto: FocusTarget? = null, progress: (Int) -> Unit
 ) {
-    var offered = false
     suspend fun capture(): Boolean {
         val frame = expose(camera, view.context.mainExecutor, active, timing) ?: return false
         pipeline.offer(frame)
-        offered = true
         return true
     }
 
     val received = sweep.capture(automatic, active, progress, focus = { target ->
-        suspend fun lock() = focusArea(camera, view, target, sweep.meterSize, timing)
-        if (offered) pipeline.focusNext(::lock) else lock()
-    }, expose = ::capture)
+        focusArea(camera, view, target, sweep.meterSize, timing)
+    }, expose = ::capture, firstPhoto = firstPhoto)
     if (active() && !received) {
         camera.cameraControl?.cancelFocusAndMetering()
         capture()

@@ -17,15 +17,16 @@ class FocusSweepTest {
     @Test fun splitThePaperEvenWhenNoStrokesSurviveAtTheEnds() {
         for (box in listOf(threshold, long)) {
             val sweep = plan(box)
-            assertEquals(2, sweep.targets.size)
-            for ((i, target) in sweep.targets.sortedBy { it.y }.withIndex()) {
+            assertEquals(3, sweep.targets.size)
+            for ((i, target) in sweep.targets.withIndex()) {
                 assertEquals((box.left + box.right) / 2f, target.x * w, .01f)
-                assertEquals(box.top + box.height * (i + .5f) / 2, target.y * h, 1f)
+                assertEquals(box.top + box.height * (i + .5f) / 3, target.y * h, 1f)
             }
             assertEquals(box, sweep.paper(w, h))
             val retry = checkNotNull(FocusSweep.plan(gray, w, h, box, sweep.targets.first()))
             assertNotEquals(sweep.targets.first(), retry.targets.first())
-            assertEquals(sweep.targets.toSet(), retry.targets.toSet())
+            assertTrue(retry.targets.first().y * h < box.top + box.height / 3f)
+            assertEquals(sweep.targets.drop(1), retry.targets.drop(1))
         }
     }
 
@@ -55,12 +56,12 @@ class FocusSweepTest {
         }
     }
 
-    @Test fun exampleProportionsUseTwoShotsInBothOrientations() {
+    @Test fun exampleProportionsUseThreeShotsInBothOrientations() {
         val frame = IntArray(576 * 1280)
         val upright = Paper(158, 144, 368, 1056)
         val sideways = Paper(224, 158, 1136, 368)
-        assertEquals(2, FocusSweep.plan(frame, 576, 1280, upright)?.targets?.size)
-        assertEquals(2, FocusSweep.plan(frame, 1280, 576, sideways)?.targets?.size)
+        assertEquals(3, FocusSweep.plan(frame, 576, 1280, upright)?.targets?.size)
+        assertEquals(3, FocusSweep.plan(frame, 1280, 576, sideways)?.targets?.size)
     }
 
     @Test fun noSweepForSmallShortOrUnboundedPaper() {
@@ -98,7 +99,7 @@ class FocusSweepTest {
         val request = checkNotNull(shutter.focus)
         val sweep = checkNotNull(request.sweep)
         assertEquals(request.target, sweep.targets.first())
-        assertEquals(2, sweep.targets.size)
+        assertEquals(3, sweep.targets.size)
     }
 
     @Test fun everyExposureFollowsItsOwnLockIncludingTheFirstManualOne() = runBlocking {
@@ -116,7 +117,7 @@ class FocusSweepTest {
                 true
             }))
             assertEquals(sweep.targets, photos)
-            assertEquals(listOf(1, 2), steps)
+            assertEquals(listOf(1, 2, 3), steps)
         }
     }
 
@@ -126,6 +127,7 @@ class FocusSweepTest {
             var photos = 0
             assertTrue(sweep.capture(true, { true }, {}, { miss }, { photos++; true }))
             assertEquals(1, photos)
+            photos = 0
             val attempts = mutableListOf<FocusTarget>()
             assertTrue(sweep.capture(false, { true }, {}, {
                 attempts.add(it)
@@ -142,10 +144,47 @@ class FocusSweepTest {
         }, { fail(); true }))
     }
 
-    @Test fun twoHalvesNeedOneSafeGapNearTheMiddle() {
+    @Test fun firstLockAndRemainingTargetsFollowTheViewfinderAtEveryRotation() {
+        for (rotation in listOf(0, 90, 180, 270)) for (horizontal in listOf(true, false)) {
+            val box = if (horizontal) Paper(50, 90, 850, 290) else long
+            val width = if (horizontal) h else w
+            val height = if (horizontal) w else h
+            val sweep = checkNotNull(FocusSweep.plan(gray, width, height, box, rotation = rotation))
+            val view = sweep.rotated(rotation)
+            val positions = view.targets.map { if (view.horizontal) it.x else it.y }
+            assertTrue(positions[0] < positions[1] && positions[1] < positions[2])
+        }
+    }
+
+    @Test fun lateDetectionAddsOnlyTheTwoUncoveredAreas() = runBlocking {
+        for (sweep in listOf(plan(), plan().rotated(90))) for (first in sweep.targets) {
+            val steps = mutableListOf<Int>()
+            val locks = mutableListOf<FocusTarget>()
+            var photos = 1
+            assertTrue(sweep.capture(true, { true }, { steps.add(it) }, {
+                locks.add(it)
+                FocusResult.SUCCESS
+            }, { photos++; true }, firstPhoto = first))
+            assertEquals(3, photos)
+            assertEquals(sweep.targets - first, locks)
+            assertEquals(listOf(2, 3), steps)
+        }
+    }
+
+    @Test fun missingMiddleLockStillAllowsTheBottomExposure() = runBlocking {
+        val sweep = plan()
+        var photos = 0
+        assertTrue(sweep.capture(true, { true }, {}, {
+            if (it == sweep.targets[1]) FocusResult.FAILED else FocusResult.SUCCESS
+        }, { photos++; true }))
+        assertEquals(2, photos)
+    }
+
+    @Test fun bothSeamsRequireWhitespaceNearTheirOwnBoundary() {
         val count = plan().targets.size
-        val cuts = focusCuts(1200, count) { it in 595..605 }
-        assertArrayEquals(intArrayOf(0, 600, 1200), cuts)
-        assertNull(focusCuts(1200, count) { it in 80..110 || it in 1090..1120 })
+        val cuts = focusCuts(1200, count) { it in 410..420 || it in 780..790 }
+        assertArrayEquals(intArrayOf(0, 413, 788, 1200), cuts)
+        assertNull(focusCuts(1200, count) { it in 410..420 })
+        assertNull(focusCuts(1200, count) { it in 595..605 })
     }
 }

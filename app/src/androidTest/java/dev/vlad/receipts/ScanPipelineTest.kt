@@ -169,10 +169,10 @@ class ScanPipelineTest {
         for (bitmap in listOf(sharp, blurred, first, middle, last, moved, pair, result)) bitmap.recycle()
     }
 
-    @Test fun twoFocusAreasFollowTheReceiptThroughRotationAndRejectChangedPrint() {
+    @Test fun threeFocusAreasFollowTheReceiptThroughRotationAndRejectChangedPrint() {
         assertTrue(OpenCvRuntime.available)
-        val page = roll(1760)
-        val blurred = createBitmap(480, 1760)
+        val page = roll(1800)
+        val blurred = createBitmap(480, 1800)
         val mat = Mat()
         try {
             Utils.bitmapToMat(page, mat)
@@ -181,9 +181,9 @@ class ScanPipelineTest {
         } finally {
             mat.release()
         }
-        val box = ReceiptDetector.Paper(100, 120, 580, 1880)
+        val box = ReceiptDetector.Paper(100, 120, 580, 1920)
         val sweep = checkNotNull(FocusSweep.plan(IntArray(800 * 2000), 800, 2000, box))
-        assertEquals(2, sweep.targets.size)
+        assertEquals(3, sweep.targets.size)
         for (rotation in listOf(0, 90)) {
             val plan = sweep.rotated(rotation)
             fun plane(index: Int): Bitmap {
@@ -192,8 +192,8 @@ class ScanPipelineTest {
                     drawColor(Color.DKGRAY)
                     translate(100f, 120f)
                     drawBitmap(blurred, 0f, 0f, null)
-                    val area = if (index < 0) android.graphics.Rect(0, 0, 480, 1760)
-                        else android.graphics.Rect(0, index * 880 + 4, 480, minOf(1760, (index + 1) * 880 + 4))
+                    val area = if (index < 0) android.graphics.Rect(0, 0, 480, 1800)
+                        else android.graphics.Rect(0, index * 600 + 4, 480, minOf(1800, (index + 1) * 600 + 4))
                     drawBitmap(page, area, area, null)
                     if (index == -2) drawText("9", 310f, 1440f, ink)
                 }
@@ -207,20 +207,29 @@ class ScanPipelineTest {
             val changed = plane(-2)
             assertNull(sharperBands(first, changed, plan))
             changed.recycle()
-            val next = plane(1)
-            val result = checkNotNull(sharperBands(first, next, plan))
-            first.recycle()
-            next.recycle()
+            val photos = listOf(first, plane(1), plane(2))
             val sharp = plane(-1)
-            assertTrue(result.sameAs(sharp))
-            result.recycle()
-            sharp.recycle()
+            kotlinx.coroutines.runBlocking {
+                val pipeline = ShotPipeline(this, plan, fullDecode = {
+                    Scan(photos[it.get(0).toInt()], Quality.BLURRY, true)
+                })
+                photos.indices.forEach { pipeline.offer(java.nio.ByteBuffer.wrap(byteArrayOf(it.toByte()))) }
+                val result = pipeline.finish()
+                try {
+                    assertEquals(Quality.CLEAR, result.quality)
+                    assertTrue(result.image.sameAs(sharp))
+                    assertTrue(photos.all { it.isRecycled })
+                } finally {
+                    result.release()
+                    sharp.recycle()
+                }
+            }
         }
         page.recycle()
         blurred.recycle()
     }
 
-    @Test fun sharpPrintedRollMatchesPreviewBeforeSkippingSecondExposure() {
+    @Test fun sharpPrintedRollAlsoPlansThreeAreasWhenDetectedOnFirstPhoto() {
         val page = roll(1760)
         val frame = createBitmap(800, 2000)
         Canvas(frame).apply {
@@ -235,6 +244,9 @@ class ScanPipelineTest {
             assertEquals(Quality.CLEAR, scan.quality)
             assertTrue("score=${scan.score} outline=${scan.outline}", scan.sharpRoll)
             assertFalse(automaticScan(frame, checkFrame = false, sweep = sweep).sharpRoll)
+            val late = automaticScan(frame, retainAnalysis = true)
+            late.takeAnalysis()?.close()
+            assertEquals(3, late.lateSweep?.targets?.size)
         } finally {
             scan.release()
         }

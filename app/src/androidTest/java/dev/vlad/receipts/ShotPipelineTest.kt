@@ -33,38 +33,45 @@ class ShotPipelineTest {
         }
     }
 
-    @Test fun lateLongRollDetectionRequestsOneFocusPointAndKeepsBestOriginal() = runBlocking {
-        val target = FocusTarget(.3f, .8f)
-        val scans = listOf(scan(50.0), scan(65.0))
-        scans.first().refocus = target
+    @Test fun lateLongRollDetectionKeepsTheBestOfThreeOriginals() = runBlocking {
+        val sweep = plannedSweep()
+        val scans = listOf(scan(50.0), scan(65.0), scan(55.0))
+        scans.first().lateSweep = sweep
         val pipeline = fakePipeline { scans[it.get(0).toInt()] }
-        assertEquals(target, withTimeout(5000) { pipeline.assessFirst(frame(0)) })
+        assertSame(sweep, withTimeout(5000) { pipeline.assessFirst(frame(0)) })
         pipeline.offer(frame(1))
+        pipeline.offer(frame(2))
         val best = pipeline.finish()
         assertSame(scans[1], best)
         assertFalse(best.image.isRecycled)
         assertTrue(scans[0].image.isRecycled)
+        assertTrue(scans[2].image.isRecycled)
         best.release()
     }
 
-    private fun plannedPair() = checkNotNull(FocusSweep.plan(IntArray(360 * 720), 360, 720,
+    private fun plannedSweep() = checkNotNull(FocusSweep.plan(IntArray(360 * 720), 360, 720,
         ReceiptDetector.Paper(100, 60, 260, 660)))
 
-    @Test fun confirmedFirstRollStopsPendingAutofocusButUncertainRollStillShoots() = runBlocking {
-        for (sharp in listOf(true, false)) {
-            val first = scan(70.0).apply { sharpRoll = sharp }
-            val pipeline = ShotPipeline(this, plannedPair(), fullDecode = { first })
-            val decision = withTimeout(5000) {
-                pipeline.focusNext {
-                    pipeline.offer(frame(0))
-                    if (sharp) kotlinx.coroutines.awaitCancellation()
-                    FocusResult.SUCCESS
-                }
-            }
-            if (sharp) assertNull(decision) else assertEquals(FocusResult.SUCCESS, decision)
-            assertSame(first, pipeline.finish())
-            first.release()
-        }
+    @Test fun sharpFirstFrameStillAllowsBothRemainingFocusLocks() = runBlocking {
+        val sweep = plannedSweep()
+        val shots = List(3) { scan(70.0).apply { sharpRoll = true } }
+        val pipeline = ShotPipeline(this, sweep, fullDecode = { shots[it.get(0).toInt()] })
+        val locks = mutableListOf<FocusTarget>()
+        var count = 0
+        assertTrue(sweep.capture(true, { true }, {}, {
+            locks.add(it)
+            FocusResult.SUCCESS
+        }, {
+            if (count == 0) pipeline.assessFirst(frame(count)) else pipeline.offer(frame(count))
+            count++
+            true
+        }))
+        assertEquals(3, count)
+        assertEquals(sweep.targets.drop(1), locks)
+        val selected = pipeline.finish()
+        assertSame(shots.first(), selected)
+        assertTrue(shots.drop(1).all { it.image.isRecycled })
+        selected.release()
     }
 
     @Test fun sessionLogIncludesQualityEvenOnRejectedFrames() = runBlocking {
@@ -79,20 +86,9 @@ class ShotPipelineTest {
         assertTrue(events.contains("blur=roll end"))
     }
 
-    @Test fun delayedFirstResultDoesNotBlockTheFocusedSecondCamera() = runBlocking {
-        val pipeline = ShotPipeline(this, plannedPair())
-        try {
-            assertEquals(FocusResult.SUCCESS, withTimeout(2000) {
-                pipeline.focusNext { FocusResult.SUCCESS }
-            })
-        } finally {
-            pipeline.cancel()
-        }
-    }
-
-    @Test fun bothHalvesDecodeOnceAndTheFirstStartsBeforeTheSecondShot() = runBlocking {
-        val sweep = plannedPair()
-        assertEquals(2, sweep.targets.size)
+    @Test fun threeAreasDecodeOnceAndTheFirstStartsBeforeTheSecondShot() = runBlocking {
+        val sweep = plannedSweep()
+        assertEquals(3, sweep.targets.size)
         val shots = List(sweep.targets.size) { scan(60.0 + it) }
         val started = CompletableDeferred<Unit>()
         val decoded = mutableListOf<Int>()
@@ -105,18 +101,19 @@ class ShotPipelineTest {
         pipeline.offer(frame(0))
         withTimeout(5000) { started.await() }
         pipeline.offer(frame(1))
+        pipeline.offer(frame(2))
         val selected = pipeline.finish()
         assertSame(shots.last(), selected)
-        assertEquals(listOf(0, 1), decoded)
-        assertTrue(shots.first().image.isRecycled)
+        assertEquals(listOf(0, 1, 2), decoded)
+        assertTrue(shots.dropLast(1).all { it.image.isRecycled })
         assertFalse(selected.image.isRecycled)
         selected.release()
     }
 
-    @Test fun failedOrMissingHalfKeepsTheUsableFullFrame() = runBlocking {
+    @Test fun failedOrMissingAreaKeepsTheUsableFullFrame() = runBlocking {
         for (bad in 0..3) {
             val good = scan(75.0)
-            val pipeline = ShotPipeline(this, plannedPair(), fullDecode = {
+            val pipeline = ShotPipeline(this, plannedSweep(), fullDecode = {
                 val index = it.get(0).toInt()
                 if (index == bad) error("Damaged JPEG")
                 if (bad == 3 && index == 1) throw OutOfMemoryError("Second bitmap")
@@ -130,17 +127,18 @@ class ShotPipelineTest {
         }
     }
 
-    @Test fun cancellingBeforeThePairClosesReleasesBothOriginals() = runBlocking {
-        val shots = listOf(scan(62.0), scan(72.0))
+    @Test fun cancellingBeforeTheSweepClosesReleasesAllOriginals() = runBlocking {
+        val shots = listOf(scan(62.0), scan(72.0), scan(66.0))
         val decoded = CompletableDeferred<Unit>()
         coroutineScope {
-            val pipeline = ShotPipeline(this, plannedPair(), fullDecode = {
+            val pipeline = ShotPipeline(this, plannedSweep(), fullDecode = {
                 val index = it.get(0).toInt()
-                if (index == 1) decoded.complete(Unit)
+                if (index == 2) decoded.complete(Unit)
                 shots[index]
             })
             pipeline.offer(frame(0))
             pipeline.offer(frame(1))
+            pipeline.offer(frame(2))
             withTimeout(5000) { decoded.await() }
             pipeline.cancel()
         }

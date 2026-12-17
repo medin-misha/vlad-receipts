@@ -35,7 +35,7 @@ class RollSharpnessTest {
         sum / 25
     }
 
-    @Test fun onlyConfirmedDetailAcrossTheEntireRollCanSkipASecondExposure() {
+    @Test fun onlyConfirmedDetailAcrossTheEntireRollCountsAsSharp() {
         assertEquals(RollDetail.SHARP, rollDetail(page(), w, h, box))
         assertEquals(RollDetail.SOFT_END, rollDetail(blurred(805..979), w, h, box))
         for (frame in listOf(change(80..254) { _, _ -> 228 }, blurred(80..979),

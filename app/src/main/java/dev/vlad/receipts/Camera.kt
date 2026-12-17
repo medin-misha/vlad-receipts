@@ -70,7 +70,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-private class PendingShot(val automatic: Boolean, val pipeline: ShotPipeline?, val areas: Int) {
+private class PendingShot(val automatic: Boolean, val pipeline: ShotPipeline?, areas: Int) {
+    var areas by mutableIntStateOf(areas)
     var area by mutableIntStateOf(1)
     var sweep: Job? = null
 
@@ -288,7 +289,7 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
         }
     }
 
-    LaunchedEffect(pending) {
+    LaunchedEffect(pending, pending?.areas) {
         val shot = pending ?: return@LaunchedEffect
         delay(if (shot.areas > 1) 24_000 else if (shot.automatic || stack) 16_000 else 10_000)
         if (pending === shot) {
@@ -302,7 +303,7 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
 
     fun shoot(
         preview: PreviewSample? = null, timing: CaptureClock? = null,
-        held: Boolean = false, planned: FocusSweep? = null
+        held: Boolean = false, planned: FocusSweep? = null, firstTarget: FocusTarget? = null
     ) {
         val automatic = preview != null
         if (!attached || !ready || pending != null || model.busy != null ||
@@ -344,7 +345,10 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
                 val clock = checkNotNull(timing)
                 clock.requested(SystemClock.elapsedRealtime(), held, fixedLight.locked)
                 shot.sweep = scope.launch {
-                    takeAutoBurst(camera, active, view, tripod::reset, pipeline, clock)
+                    takeAutoBurst(camera, active, view, tripod::reset, pipeline, clock, checkNotNull(firstTarget)) {
+                        shot.areas = FocusSweep.AREAS
+                        shot.area = it
+                    }
                     if (active()) {
                         pending = null
                         model.capture(emptyList(), preview, pipeline, clock)
@@ -555,7 +559,8 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
                                     request.metadataConfirmed)) {
                                 tripod.remember(request.measured, rotation, request.started, reading.distance)
                             }
-                            shoot(sample, clock, request.reused, request.sweep?.rotated(rotation))
+                            shoot(sample, clock, request.reused, request.sweep?.rotated(rotation),
+                                request.target.rotated(rotation))
                         }
                     }
                 }

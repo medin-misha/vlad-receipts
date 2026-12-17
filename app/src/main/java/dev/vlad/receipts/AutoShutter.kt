@@ -104,7 +104,7 @@ internal class AutoShutter(
 
     fun update(
         gray: IntArray, w: Int, h: Int, seen: ReceiptDetector.Observation, now: Long,
-        lens: LensReading = LensReading.UNKNOWN
+        lens: LensReading = LensReading.UNKNOWN, rotation: Int = 0
     ): State {
         waitingFor = null
         if (captured != null) return State.WAITING
@@ -168,7 +168,7 @@ internal class AutoShutter(
         fun start(pass: FocusPass, pointToAvoid: FocusTarget?): State {
             exposure.reset()
             exposure.stable(gray, w, box, focused = false, heldTimestamp = heldTime)
-            val sweep = FocusSweep.plan(gray, w, h, seen.focusArea ?: box, pointToAvoid)
+            val sweep = FocusSweep.plan(gray, w, h, seen.focusArea ?: box, pointToAvoid, rotation)
             val target = sweep?.targets?.first() ?: FocusTarget.locate(gray, w, h, box, pointToAvoid)
             focus = FocusRequest(target, now, pass, measure(), lens, sweep)
             return State.FOCUSING
