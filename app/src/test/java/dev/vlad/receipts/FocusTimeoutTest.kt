@@ -19,6 +19,14 @@ class FocusTimeoutTest {
         }
     }
 
+    @Test fun lateAutofocusCannotStartAnotherExposureAfterTimeout() = kotlinx.coroutines.runBlocking {
+        var callback: ((FocusResult) -> Unit)? = null
+        assertNull(awaitFocus(50) { callback = it })
+        requireNotNull(callback).invoke(FocusResult.SUCCESS)
+        assertEquals(FocusResult.SUCCESS, awaitFocus { it(FocusResult.SUCCESS) })
+        assertEquals(FocusResult.UNSUPPORTED, awaitFocus { it(FocusResult.UNSUPPORTED) })
+    }
+
     @Test fun sharpStationaryPrintShortensBothTimeoutsButStillNeedsFreshExposure() {
         val gate = AutoShutter()
         fun feed(t: Long) = gate.update(print, width, height, sheet, t)

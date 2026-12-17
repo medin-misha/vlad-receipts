@@ -343,9 +343,12 @@ private fun Viewfinder(model: ReceiptsModel, choosePhoto: () -> Unit, onFailure:
             pipeline != null -> {
                 val clock = checkNotNull(timing)
                 clock.requested(SystemClock.elapsedRealtime(), held, fixedLight.locked)
-                takeAutoBurst(camera, context.mainExecutor, active, view, tripod::reset, pipeline, clock) {
-                    pending = null
-                    model.capture(emptyList(), preview, pipeline, clock)
+                shot.sweep = scope.launch {
+                    takeAutoBurst(camera, active, view, tripod::reset, pipeline, clock)
+                    if (active()) {
+                        pending = null
+                        model.capture(emptyList(), preview, pipeline, clock)
+                    }
                 }
             }
             stack -> takeFocusPair(camera, view, active, done)

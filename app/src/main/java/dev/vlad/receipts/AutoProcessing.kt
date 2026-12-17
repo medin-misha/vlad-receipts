@@ -78,7 +78,8 @@ internal fun Bitmap.luma(): IntArray {
 }
 
 internal fun automaticScan(
-    image: Bitmap, checkFrame: Boolean = true, retainAnalysis: Boolean = false, sweep: FocusSweep? = null
+    image: Bitmap, checkFrame: Boolean = true, retainAnalysis: Boolean = false, sweep: FocusSweep? = null,
+    aligned: CaptureOutline? = null
 ): Scan {
     val detail = DetailSample(image)
     val gray = detail.gray
@@ -90,7 +91,7 @@ internal fun automaticScan(
         ReceiptSegmentation.find(pixels, width, height).also { mask = it }
     }.observe(gray, w, h) else null
     if (seen?.clipped == true) return Scan(image, Quality.CLIPPED, true)
-    val area = seen?.qualityArea(w, h)
+    val area = seen?.qualityArea(w, h) ?: aligned?.takeIf { it.w == w && it.h == h }?.paper
     val base = Sharpness.check(gray, w, h, area)
     val sheet = seen?.box
     val roll = sweep?.imagePaper(w, h) ?: seen?.focusArea ?: sheet?.takeIf { seen.printed && it.isLongRoll(w, h) }

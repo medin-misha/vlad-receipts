@@ -28,7 +28,7 @@ private fun decodeJpeg(jpeg: ByteBuffer, sweep: FocusSweep?): Scan {
 
 /** Camera callbacks hand JPEGs to a single consumer in exposure order. */
 internal class ShotPipeline(
-    private val scope: CoroutineScope,
+    scope: CoroutineScope,
     sweep: FocusSweep? = null,
     fullDecode: (ByteBuffer) -> Scan = { decodeJpeg(it, sweep) }
 ) {
@@ -90,13 +90,9 @@ internal class ShotPipeline(
         }
     }
 
-    /** Return the decision to the camera owner (viewModelScope runs on main). */
-    fun assessFirst(jpeg: ByteBuffer, decision: (FocusTarget?) -> Unit) {
+    suspend fun assessFirst(jpeg: ByteBuffer): FocusTarget? {
         offer(jpeg)
-        scope.launch {
-            val result = plan.await()
-            if (worker.isActive) decision(result)
-        }
+        return plan.await()
     }
 
     fun offer(jpeg: ByteBuffer) {

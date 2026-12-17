@@ -29,33 +29,52 @@ internal fun takeBurst(
     capture(count)
 }
 
-internal fun takeAutoBurst(
-    camera: LifecycleCameraController,
-    executor: Executor,
-    active: () -> Boolean,
-    view: androidx.camera.view.PreviewView,
-    resetLock: () -> Unit,
-    pipeline: ShotPipeline,
-    timing: CaptureClock,
-    done: () -> Unit
+internal suspend fun awaitFocus(
+    timeoutMs: Long = 2_500, start: ((FocusResult) -> Unit) -> Unit
+): FocusResult? = withTimeoutOrNull(timeoutMs) {
+    suspendCancellableCoroutine { continuation ->
+        start { if (continuation.isActive) continuation.resume(it) }
+    }
+}
+
+private suspend fun focusArea(
+    camera: LifecycleCameraController, view: androidx.camera.view.PreviewView,
+    target: FocusTarget, size: Float?, timing: CaptureClock?
+): FocusResult? {
+    val started = SystemClock.elapsedRealtime()
+    val result = awaitFocus { done ->
+        focusReceipt(camera, view, target, hold = true, meterExposure = false,
+            meterSize = size, done = done)
+    }
+    timing?.refocused(started, SystemClock.elapsedRealtime())
+    return result
+}
+
+private suspend fun expose(
+    camera: LifecycleCameraController, executor: Executor, active: () -> Boolean, timing: CaptureClock?
+): ByteBuffer? {
+    if (!active()) return null
+    return suspendCancellableCoroutine { continuation ->
+        captureFrame(camera, executor, active, timing) { continuation.resume(it?.jpeg()) }
+    }
+}
+
+internal suspend fun takeAutoBurst(
+    camera: LifecycleCameraController, active: () -> Boolean,
+    view: androidx.camera.view.PreviewView, resetLock: () -> Unit,
+    pipeline: ShotPipeline, timing: CaptureClock
 ) {
-    captureFrame(camera, executor, active, timing) { frame ->
-        if (frame == null) return@captureFrame done()
-        pipeline.assessFirst(frame.jpeg()) { target ->
-            if (!active()) return@assessFirst
-            if (target == null) return@assessFirst done()
-            resetLock()
-            val started = SystemClock.elapsedRealtime()
-            focusReceipt(camera, view, target, hold = true, meterExposure = false) { result ->
-                if (!active()) return@focusReceipt
-                timing.refocused(started, SystemClock.elapsedRealtime())
-                if (result != FocusResult.SUCCESS) return@focusReceipt done()
-                captureFrame(camera, executor, active, timing) { second ->
-                    if (second != null) pipeline.offer(second.jpeg())
-                    done()
-                }
-            }
+    val executor = view.context.mainExecutor
+    val first = expose(camera, executor, active, timing) ?: return
+    val target = pipeline.assessFirst(first) ?: return
+    if (!active()) return
+    resetLock()
+    try {
+        if (focusArea(camera, view, target, null, timing) == FocusResult.SUCCESS) {
+            expose(camera, executor, active, timing)?.let(pipeline::offer)
         }
+    } finally {
+        if (active()) camera.cameraControl?.cancelFocusAndMetering()
     }
 }
 
@@ -67,25 +86,13 @@ internal suspend fun takeFocusSweep(
     pipeline: ShotPipeline, timing: CaptureClock?, progress: (Int) -> Unit
 ) {
     suspend fun capture(): Boolean {
-        val frame = suspendCancellableCoroutine<FrameStream?> { continuation ->
-            captureFrame(camera, view.context.mainExecutor, active, timing) { continuation.resume(it) }
-        } ?: return false
-        pipeline.offer(frame.jpeg())
+        val frame = expose(camera, view.context.mainExecutor, active, timing) ?: return false
+        pipeline.offer(frame)
         return true
     }
 
     val received = sweep.capture(automatic, active, progress, focus = { target ->
-        val started = SystemClock.elapsedRealtime()
-        val result = withTimeoutOrNull(2_500) {
-            suspendCancellableCoroutine<FocusResult> { continuation ->
-                focusReceipt(camera, view, target, hold = true, meterExposure = false,
-                    meterSize = sweep.meterSize) {
-                    continuation.resume(it)
-                }
-            }
-        }
-        timing?.refocused(started, SystemClock.elapsedRealtime())
-        result
+        focusArea(camera, view, target, sweep.meterSize, timing)
     }, expose = ::capture)
     if (active() && !received) {
         camera.cameraControl?.cancelFocusAndMetering()

@@ -147,6 +147,20 @@ class ScanPipelineTest {
             drawColor(Color.rgb(228, 228, 228))
             drawBitmap(middle, 3f, -2f, null)
         }
+        // The narrow roll occupies less than a quarter of the image width.
+        fun onTable(page: Bitmap) = createBitmap(2048, 1300).also {
+            Canvas(it).apply {
+                drawColor(Color.DKGRAY)
+                drawBitmap(page, 600f, 50f, null)
+            }
+        }
+        val wide = onTable(first)
+        val donor = onTable(middle)
+        val late = checkNotNull(sharperBands(wide, donor, detected = ReceiptDetector.Paper(600, 50, 1080, 1250)))
+        val restored = Bitmap.createBitmap(late, 600, 550, 480, 200)
+        val expected = Bitmap.createBitmap(sharp, 0, 500, 480, 200)
+        assertTrue(restored.sameAs(expected))
+        for (bitmap in listOf(wide, donor, late, restored, expected)) bitmap.recycle()
         val pair = checkNotNull(sharperBands(first, moved))
         val result = checkNotNull(sharperBands(pair, last))
         assertTrue(result.sameAs(sharp))

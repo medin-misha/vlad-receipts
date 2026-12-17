@@ -11,6 +11,7 @@ import java.nio.ByteBuffer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
@@ -26,9 +27,7 @@ class ShotPipelineTest {
     @Test fun ordinaryReceiptNeverRequestsASecondShotBasedOnQualityAlone() = runBlocking {
         for (first in listOf(scan(70.0), scan(0.0), scan(80.0).copy(quality = Quality.BLURRY))) {
             val pipeline = fakePipeline { first }
-            val target = CompletableDeferred<FocusTarget?>()
-            pipeline.assessFirst(frame(1)) { target.complete(it) }
-            assertNull(withTimeout(5000) { target.await() })
+            assertNull(withTimeout(5000) { pipeline.assessFirst(frame(1)) })
             assertSame(first, pipeline.finish())
             first.release()
         }
@@ -39,9 +38,7 @@ class ShotPipelineTest {
         val scans = listOf(scan(50.0), scan(65.0))
         scans.first().refocus = target
         val pipeline = fakePipeline { scans[it.get(0).toInt()] }
-        val point = CompletableDeferred<FocusTarget?>()
-        pipeline.assessFirst(frame(0)) { point.complete(it) }
-        assertEquals(target, withTimeout(5000) { point.await() })
+        assertEquals(target, withTimeout(5000) { pipeline.assessFirst(frame(0)) })
         pipeline.offer(frame(1))
         val best = pipeline.finish()
         assertSame(scans[1], best)
@@ -121,7 +118,7 @@ class ShotPipelineTest {
                 runBlocking { withTimeout(5000) { resume.await() } }
                 first
             }
-            pipeline.assessFirst(frame(1)) { called = true }
+            launch { pipeline.assessFirst(frame(1)); called = true }
             withTimeout(5000) { decoding.await() }
             pipeline.cancel()
             resume.complete(Unit)
@@ -162,9 +159,7 @@ class ShotPipelineTest {
             decoded.add(jpeg)
             Scan.decode(ImageDecoder.createSource(jpeg), true, true, retainAnalysis = true)
         })
-        val target = CompletableDeferred<FocusTarget?>()
-        pipeline.assessFirst(printed) { target.complete(it) }
-        assertNull(withTimeout(5000) { target.await() })
+        assertNull(withTimeout(5000) { pipeline.assessFirst(printed) })
         val actual = pipeline.finish()
         try {
             assertSame(printed, decoded.single())
@@ -183,9 +178,7 @@ class ShotPipelineTest {
 
     @Test fun failedDecodeClosesTheAttemptWithoutASecondExposure() = runBlocking {
         val pipeline = fakePipeline { error("Damaged JPEG") }
-        val target = CompletableDeferred<FocusTarget?>()
-        pipeline.assessFirst(frame(1)) { target.complete(it) }
-        assertNull(withTimeout(5000) { target.await() })
+        assertNull(withTimeout(5000) { pipeline.assessFirst(frame(1)) })
         assertTrue(runCatching { pipeline.finish() }.exceptionOrNull() is IllegalStateException)
     }
 

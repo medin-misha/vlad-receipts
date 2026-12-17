@@ -18,12 +18,16 @@ internal fun adaptiveStack(best: Scan, donor: Scan, sweep: FocusSweep? = null): 
         val image = try {
             donor.takeAnalysis()?.close()
             donor.detail = null
-            sharperBands(best.image, donor.image, sweep) ?: return best
+            val outline = best.outline
+            val detected = outline?.paper?.takeIf { sweep == null && it.isLongRoll(outline.w, outline.h) }
+                ?.scaleOut(outline.w, outline.h, best.image.width, best.image.height)
+            sharperBands(best.image, donor.image, sweep, detected) ?: return best
         } finally {
             donor.release()
         }
         composite = image
-        val merged = automaticScan(image, checkFrame = sweep == null, retainAnalysis = true, sweep = sweep)
+        val merged = automaticScan(image, checkFrame = sweep == null, retainAnalysis = true,
+            sweep = sweep, aligned = best.outline)
         composite = null
         if (merged.quality == Quality.CLEAR && merged.score > 0 &&
             (best.quality != Quality.CLEAR || merged.score >= best.score)) {
@@ -47,11 +51,14 @@ internal fun adaptiveStack(best: Scan, donor: Scan, sweep: FocusSweep? = null): 
 }
 
 /** Only permit a small integer translation between exposures. */
-internal fun sharperBands(base: Bitmap, donor: Bitmap, sweep: FocusSweep? = null): Bitmap? {
+internal fun sharperBands(
+    base: Bitmap, donor: Bitmap, sweep: FocusSweep? = null, detected: Paper? = null
+): Bitmap? {
     val horizontal = sweep?.horizontal == true
     val w = if (horizontal) base.height else base.width
     val h = if (horizontal) base.width else base.height
-    val paper = sweep?.paper(w, h) ?: Paper(0, 0, w, h)
+    val bounded = sweep?.paper(w, h) ?: detected
+    val paper = bounded ?: Paper(0, 0, w, h)
     val count = sweep?.targets?.size ?: 3
     val limit = minOf(20, w / 40, h / 80)
     if (w < 160 || h < 720 || paper.width < 48 || paper.height < count * 80 ||
@@ -94,14 +101,14 @@ internal fun sharperBands(base: Bitmap, donor: Bitmap, sweep: FocusSweep? = null
         for (mat in listOf(first, second)) {
             fun uniform(strip: Mat): Boolean {
                 val range = Core.minMaxLoc(strip.keep())
-                return range.maxVal - range.minVal <= 32 && (range.minVal >= 140 || sweep != null)
+                return range.maxVal - range.minVal <= 32 && (range.minVal >= 140 || bounded != null)
             }
             if (left > 0 && !uniform(mat.colRange(0, 3))) return null
             if (right < w && !uniform(mat.colRange(mat.cols() - 3, mat.cols()))) return null
             if (top > 0 && !uniform(mat.rowRange(0, 3))) return null
             if (bottom < h && !uniform(mat.rowRange(mat.rows() - 3, mat.rows()))) return null
         }
-        val area = if (sweep == null) Paper(left, top, right, bottom) else paper
+        val area = bounded ?: Paper(left, top, right, bottom)
         if (area.left < left || area.right > right || area.top < top || area.bottom > bottom) return null
         fun print(mat: Mat) = mat.submat(area.top - top, area.bottom - top,
             area.left - left, area.right - left).keep()
