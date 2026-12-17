@@ -31,6 +31,16 @@ class IngestApiTest {
         assertFalse(Credentials(auth.device, "id\ninvalid", "secret").valid())
     }
 
+    @Test fun rejectAmbiguousClientIds() {
+        for (invalid in listOf("0", "-1", "12.5", "9223372036854775809", "12")) {
+            server.enqueue(MockResponse().setBody("""{"clients":[{"id":12,"name":"First"},
+                {"id":$invalid,"name":"Second"}]}"""))
+            assertThrows(IllegalArgumentException::class.java) { api.clients() }
+        }
+        server.enqueue(MockResponse().setBody("""{"clients":[]}"""))
+        assertTrue(api.clients().isEmpty())
+    }
+
     @Test fun accessAndErrors() {
         fun failure(response: MockResponse): ApiFailure {
             server.enqueue(response)

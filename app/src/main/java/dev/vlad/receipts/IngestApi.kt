@@ -85,7 +85,7 @@ internal class IngestApi(
         val root = request("clients").asJsonObject
         val clients = root.getAsJsonArray("clients").map {
             val obj = it.asJsonObject
-            ServerClient(obj["id"].asLong, safe(obj.string("name")), safe(obj.string("ic")),
+            ServerClient(obj.string("id").toLong(), safe(obj.string("name")), safe(obj.string("ic")),
                 safe(obj.string("abbreviation")), safe(obj.string("dic")))
                 .also { row -> require(row.id > 0 && row.name.isNotBlank()) }
         }

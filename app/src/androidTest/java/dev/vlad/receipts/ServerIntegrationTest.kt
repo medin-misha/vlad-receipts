@@ -30,8 +30,40 @@ class ServerIntegrationTest {
                 assertFalse(saved.contains(field))
                 assertEquals("", ServerStore(isolated).api(first).safe(field))
             }
+            val client = ServerClient(12, "Example", "00012", "EX")
+            store.cacheClients(first, listOf(client))
+            store.selectedClientId = client.id
             store.save(Credentials("ctl_dev_new", "new-id", "new-secret"))
+            assertEquals(0L, store.selectedClientId)
+            assertTrue(store.cached().isEmpty())
+            assertThrows(ApiFailure::class.java) { store.cacheClients(first, listOf(client)) }
             assertThrows(ApiFailure::class.java) { store.api(first) }
+        } finally {
+            app.deleteSharedPreferences(name)
+        }
+    }
+
+    @Test fun serverSelectionSurvivesRestartAndClearsWhenAccessIsLost() {
+        val name = "test-${UUID.randomUUID()}"
+        val isolated = object : ContextWrapper(app) {
+            override fun getSharedPreferences(key: String, mode: Int) = app.getSharedPreferences(name, mode)
+        }
+        try {
+            val store = ServerStore(isolated)
+            store.save(Credentials("ctl_dev_example", "example-id", "example-secret"))
+            val account = checkNotNull(store.account)
+            val first = ServerClient(12, "Example", "00012", "EX")
+            val second = ServerClient(34, "Example", "00034", "EX")
+            store.cacheClients(account, listOf(first, second))
+            store.selectedClientId = second.id
+            val reopened = ServerStore(isolated)
+            assertEquals(second.id, reopened.selectedClientId)
+            reopened.cacheClients(account, listOf(second.copy(name = "Renamed"), first))
+            assertEquals("Renamed", reopened.cached().single { it.id == reopened.selectedClientId }.name)
+            reopened.cacheClients(account, listOf(first))
+            assertEquals(0L, store.selectedClientId)
+            reopened.cacheClients(account, listOf(first, second))
+            assertEquals(0L, store.selectedClientId)
         } finally {
             app.deleteSharedPreferences(name)
         }

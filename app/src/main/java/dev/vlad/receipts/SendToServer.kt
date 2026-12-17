@@ -20,17 +20,7 @@ internal fun ColumnScope.SendToServer(server: ServerModel) {
     Column(Modifier.weight(1f).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
-                Surface(onClick = { server.page = ServerPage.Clients }, enabled = !server.preparing,
-                    color = Leaf, shape = RoundedCornerShape(18.dp)) {
-                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(server.selected?.name ?: stringResource(R.string.select_client),
-                                fontWeight = FontWeight.Bold)
-                            Text(server.selected?.subtitle.orEmpty(), color = Muted)
-                        }
-                        Glyph(Symbol.Forward, color = Pine)
-                    }
-                }
+                ClientPicker(server.selected, enabled = !server.preparing) { server.page = ServerPage.Clients }
             }
             item {
                 Text(stringResource(R.string.api_kind), fontWeight = FontWeight.SemiBold)

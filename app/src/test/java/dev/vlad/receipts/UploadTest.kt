@@ -22,14 +22,26 @@ class UploadTest {
 
     @After fun close() = server.shutdown()
 
-    private fun create(count: Int, bytes: Long = 8, note: String = "účtenka") =
-        queue.prepare("account", client, DocumentKind.Invoice, note) { dir ->
+    private fun create(count: Int, bytes: Long = 8, note: String = "účtenka", recipient: ServerClient = client) =
+        queue.prepare("account", recipient, DocumentKind.Invoice, note) { dir ->
             (1..count).map {
                 val file = File(dir, "part-$it")
                 RandomAccessFile(file, "rw").use { stream -> stream.setLength(bytes) }
                 UploadFile(file.name, "scan-$it.jpg", "image/jpeg", file.length())
             }
         }
+
+    @Test fun uploadUsesTheSelectedServerIdEvenWithIdenticalNames() {
+        server.enqueue(MockResponse().setBody("""{"clients":[{"id":12,"name":"Sample","ic":"001"},
+            {"id":34,"name":"Sample","ic":"002"}]}"""))
+        val selected = api.clients().single { it.matches("002") }
+        create(1, recipient = selected.identity())
+        val batch = queue.all().single()
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"batchId":"$serverId","clientId":34}"""))
+        api.upload(batch, queue.directory(batch))
+        assertEquals("/v1/clients", server.takeRequest().path)
+        assertEquals("/v1/clients/34/batches", server.takeRequest().path)
+    }
 
     @Test fun splitLimitsAndRecovery() {
         val batches = create(201)

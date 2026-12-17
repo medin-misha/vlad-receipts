@@ -222,6 +222,7 @@
     <string name="api_replace">Credentials are saved. Enter all three values to replace them. You will need to confirm any unsent batches again.</string>
     <string name="api_prefix">The device token must start with ctl_dev_.</string>
     <string name="api_search">Name, IČ or abbreviation</string>
+    <string name="api_no_clients">No clients available for this device. Check access or pull down to refresh.</string>
     <string name="api_empty">No matching clients. Pull down to refresh.</string>
     <string name="api_cloudflare">Cloudflare blocked access. Check the client ID and secret in Server settings.</string>
     <string name="api_token">The device token is invalid or revoked. Create a new token and update Server settings.</string>

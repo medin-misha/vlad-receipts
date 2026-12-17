@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.core.content.edit
 import com.google.gson.Gson
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -18,6 +19,9 @@ internal class ServerStore(context: Context) {
     private val prefs = context.getSharedPreferences("ingest", Context.MODE_PRIVATE)
     private val gson = Gson()
     val account: String? get() = prefs.getString("account", null)
+    var selectedClientId: Long
+        get() = prefs.getLong("selectedClientId", 0L)
+        set(value) = synchronized(lock) { prefs.edit { putLong("selectedClientId", value) } }
 
     private fun key(): SecretKey {
         val alias = "receipts.ingest"
@@ -36,7 +40,8 @@ internal class ServerStore(context: Context) {
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val bytes = cipher.iv + cipher.doFinal(gson.toJson(credentials).toByteArray())
         check(prefs.edit().putString("auth", Base64.encodeToString(bytes, Base64.NO_WRAP))
-            .putString("account", UUID.randomUUID().toString()).remove("clients").commit())
+            .putString("account", UUID.randomUUID().toString())
+            .remove("clients").remove("selectedClientId").commit())
     }
 
     fun api(expected: String): IngestApi = synchronized(lock) {
@@ -70,12 +75,20 @@ internal class ServerStore(context: Context) {
 
     fun refresh(expected: String): List<ServerClient> {
         val clients = api(expected).clients()
+        cacheClients(expected, clients)
+        return clients
+    }
+
+    fun cacheClients(expected: String, clients: List<ServerClient>) {
+        val json = gson.toJson(clients)
         synchronized(lock) {
             if (expected != account) throw ApiFailure(R.string.api_changed)
-            check(prefs.edit().putString("clients", gson.toJson(clients)).commit())
+            val editor = prefs.edit().putString("clients", json)
+            val id = selectedClientId
+            if (clients.none { it.id == id }) editor.remove("selectedClientId")
+            check(editor.commit())
         }
         clientChanges.update { it + 1 }
-        return clients
     }
 
     companion object {

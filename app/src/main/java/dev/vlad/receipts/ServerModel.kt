@@ -15,6 +15,9 @@ internal class ServerModel(private val app: Application, private val scope: Coro
     var clients by mutableStateOf<List<ServerClient>>(emptyList())
         private set
     var selected by mutableStateOf<ServerClient?>(null)
+        private set
+    var pickingClient by mutableStateOf(false)
+        private set
     var refreshing by mutableStateOf(false)
         private set
     var failure by mutableStateOf<ApiFailure?>(null)
@@ -62,7 +65,8 @@ internal class ServerModel(private val app: Application, private val scope: Coro
         }
     }
 
-    fun open(receipts: List<Receipt> = emptyList()) {
+    fun open(receipts: List<Receipt> = emptyList(), pickClient: Boolean = false) {
+        pickingClient = pickClient
         sources = receipts.map { SourceFile(it.uri, it.name, it.mimeType) }
         scans = sources.isNotEmpty()
         kind = DocumentKind.Receipt
@@ -73,6 +77,13 @@ internal class ServerModel(private val app: Application, private val scope: Coro
             selected != null && scans -> ServerPage.Send
             else -> ServerPage.Clients
         }
+    }
+
+    fun selectClient(id: Long) {
+        val client = clients.find { it.id == id } ?: return
+        store.selectedClientId = id
+        selected = client
+        if (pickingClient) page = null
     }
 
     fun importFiles(uris: List<Uri>) = prepare {
@@ -165,7 +176,8 @@ internal class ServerModel(private val app: Application, private val scope: Coro
 
     private fun update(rows: List<ServerClient>) {
         clients = rows
-        selected = rows.find { it.id == selected?.id }
+        val id = store.selectedClientId
+        selected = rows.find { it.id == id }
     }
 
     private var sync: Job? = null

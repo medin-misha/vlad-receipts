@@ -69,6 +69,7 @@ fun Home(model: ReceiptsModel, choosePhoto: () -> Unit) {
                 }
             }
         }
+        ClientPicker(model.server.selected) { model.server.open(pickClient = true) }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             val receipts = model.receipts
             when {

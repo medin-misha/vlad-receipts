@@ -21,6 +21,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -78,10 +79,26 @@ internal fun FailureMessage(error: ApiFailure) {
         color = MaterialTheme.colorScheme.error)
 }
 
+@Composable
+internal fun ClientPicker(client: ServerClient?, enabled: Boolean = true, onClick: () -> Unit) {
+    Surface(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(18.dp), color = Leaf) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Glyph(Symbol.Client, color = Pine)
+            Column(Modifier.weight(1f)) {
+                Text(client?.name ?: stringResource(R.string.select_client), fontWeight = FontWeight.Bold,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (client != null && client.subtitle.isNotBlank()) Text(client.subtitle, color = Muted)
+            }
+            Glyph(Symbol.Forward, color = Pine)
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ColumnScope.ServerClients(server: ServerModel, scan: () -> Unit) {
-    Header(stringResource(R.string.server_clients), server::back) {
+    Header(stringResource(if (server.pickingClient) R.string.select_client else R.string.server_clients), server::back) {
         TextButton({ server.page = ServerPage.Settings }, enabled = !server.preparing) { Text(stringResource(R.string.settings)) }
     }
     val picker = rememberLauncherForActivityResult(OpenMultipleDocuments()) { if (it.isNotEmpty()) server.importFiles(it) }
@@ -95,15 +112,18 @@ private fun ColumnScope.ServerClients(server: ServerModel, scan: () -> Unit) {
                 server.sendError?.let { item { FailureMessage(it) } }
                 server.failure?.let { item { FailureMessage(it) } }
                 val rows = server.clients.filter { it.matches(query) }
-                if (rows.isEmpty() && !server.refreshing) item { Text(stringResource(R.string.api_empty), color = Muted) }
+                if (rows.isEmpty() && !server.refreshing && server.failure == null) item {
+                    Text(stringResource(if (server.clients.isEmpty()) R.string.api_no_clients else R.string.api_empty),
+                        color = Muted)
+                }
                 items(rows, key = { it.id }) { client ->
                     val active = server.selected?.id == client.id
-                    Surface(onClick = { server.selected = client }, enabled = !server.preparing, shape = RoundedCornerShape(18.dp),
+                    Surface(onClick = { server.selectClient(client.id) }, enabled = !server.preparing, shape = RoundedCornerShape(18.dp),
                         color = if (active) Leaf else Color.White) {
                         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(client.name, fontWeight = FontWeight.SemiBold)
-                                Text(client.subtitle, color = Muted)
+                                if (client.subtitle.isNotBlank()) Text(client.subtitle, color = Muted)
                             }
                             if (active) Glyph(Symbol.Check, color = Pine)
                         }
@@ -111,6 +131,7 @@ private fun ColumnScope.ServerClients(server: ServerModel, scan: () -> Unit) {
                 }
             }
         }
+        if (server.pickingClient) return@Column
         if (!server.preparing) server.selected?.let {
             Text(it.name, color = Pine, fontWeight = FontWeight.Bold)
             if (server.sources.isEmpty()) {
