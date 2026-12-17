@@ -25,7 +25,17 @@ internal class Credentials(val device: String, val clientId: String, val secret:
     }
 }
 
-internal data class ServerClient(val id: Long, val name: String, val ic: String, val abbreviation: String) {
+internal data class ServerMailbox(
+    val id: Long, val label: String, val provider: String, val address: String, val enabled: Boolean
+)
+
+internal data class ServerClient(
+    val id: Long, val name: String, val ic: String, val abbreviation: String,
+    val dic: String = "", val mailboxes: List<ServerMailbox> = emptyList(), val emails: List<String> = emptyList()
+) {
+    // The outbox needs an identity, not a second copy of the contact directory.
+    fun identity() = ServerClient(id, name, ic, abbreviation)
+
     fun matches(query: String) = listOf(name, ic, abbreviation).any { it.contains(query.trim(), true) }
 }
 
@@ -77,11 +87,22 @@ internal class IngestApi(
 
     fun clients(): List<ServerClient> {
         val root = request("clients").asJsonObject
-        return root.getAsJsonArray("clients").map {
+        val clients = root.getAsJsonArray("clients").map {
             val obj = it.asJsonObject
-            ServerClient(obj["id"].asLong, obj.string("name"), obj.string("ic"), obj.string("abbreviation"))
+            val boxes = obj["mailboxes"]?.takeIf { it.isJsonArray }?.asJsonArray?.map { entry ->
+                val box = entry.asJsonObject
+                ServerMailbox(box["id"].asLong, safe(box.string("label")), safe(box.string("provider")),
+                    safe(box.string("address")), box.string("enabled") == "true")
+            }.orEmpty()
+            val emails = obj["emails"]?.takeIf { it.isJsonArray }?.asJsonArray?.map { address ->
+                safe(address.asString)
+            }.orEmpty()
+            ServerClient(obj["id"].asLong, safe(obj.string("name")), safe(obj.string("ic")),
+                safe(obj.string("abbreviation")), safe(obj.string("dic")), boxes, emails)
                 .also { row -> require(row.id > 0 && row.name.isNotBlank()) }
         }
+        require(clients.distinctBy { it.id }.size == clients.size)
+        return clients
     }
 
     internal fun request(path: String, body: RequestBody? = null, key: String? = null): JsonElement {

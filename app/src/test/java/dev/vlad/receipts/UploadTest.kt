@@ -50,6 +50,15 @@ class UploadTest {
         children.forEach { assertEquals(it, queue.find(it.group, it.id)) }
     }
 
+    @Test fun retryRequiresTheOriginalClient() {
+        val batch = create(1).single()
+        assertFalse(batch.canRetryFor(client))
+        val failed = batch.copy(stopped = true)
+        assertTrue(failed.canRetryFor(client.copy(name = "Renamed")))
+        assertFalse(failed.canRetryFor(client.copy(id = 10)))
+        assertFalse(failed.canRetryFor(client.copy(ic = "9999")))
+    }
+
     @Test fun replayAfterErrorAndRestart() {
         val batch = create(2).single()
         val dir = queue.directory(batch)

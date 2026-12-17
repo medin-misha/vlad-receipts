@@ -15,10 +15,15 @@ class IngestApiTest {
 
     @Test fun clients() {
         server.enqueue(MockResponse().setBody("""{"clients":[{"id":12,"name":"Fiction","ic":"01234",
-            "abbreviation":"XYZ","mailboxes":[],"emails":[]}]}"""))
+            "abbreviation":"XYZ","dic":"CZ01234","mailboxes":[{"id":2,"label":"Demo","provider":"imap",
+            "address":"demo@example.test","enabled":true}],"emails":["demo@example.test"]}]}"""))
         val client = api.clients().single()
         assertTrue(listOf("fic", "012", "xyZ").all(client::matches))
         assertFalse(client.matches("other"))
+        assertTrue(client.mailboxes.single().enabled)
+        assertEquals(client.emails.single(), client.mailboxes.single().address)
+        assertEquals("CZ01234", client.dic)
+        assertTrue(client.identity().emails.isEmpty())
         val request = server.takeRequest()
         assertEquals("/api/ingest/v1/clients", request.path)
         assertEquals("Bearer ${auth.device}", request.getHeader("Authorization"))

@@ -5,6 +5,8 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.google.gson.Gson
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import java.security.KeyStore
 import java.util.UUID
 import javax.crypto.Cipher
@@ -72,8 +74,12 @@ internal class ServerStore(context: Context) {
             if (expected != account) throw ApiFailure(R.string.api_changed)
             check(prefs.edit().putString("clients", gson.toJson(clients)).commit())
         }
+        clientChanges.update { it + 1 }
         return clients
     }
 
-    companion object { private val lock = Any() }
+    companion object {
+        private val lock = Any()
+        val clientChanges = MutableStateFlow(0L)
+    }
 }

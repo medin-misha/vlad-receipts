@@ -40,6 +40,9 @@ internal data class PendingBatch(
         return form.build()
     }
 
+    fun canRetryFor(target: ServerClient) = stopped && result == null && client.id == target.id &&
+        (client.ic.isBlank() || client.ic == target.ic)
+
     fun split(): List<PendingBatch> {
         require(files.size > 1)
         return files.chunked((files.size + 1) / 2).map {

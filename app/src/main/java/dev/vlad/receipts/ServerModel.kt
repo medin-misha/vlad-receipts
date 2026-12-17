@@ -3,6 +3,7 @@ package dev.vlad.receipts
 import android.app.Application
 import android.net.Uri
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 
@@ -37,12 +38,28 @@ internal class ServerModel(private val app: Application, private val scope: Coro
             Outbox.changes.collectLatest {
                 try {
                     queue = withContext(Dispatchers.IO) { app.outbox().all() }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                     sendError = ApiFailure(R.string.api_queue_error)
                 }
             }
         }
-        scope.launch(Dispatchers.IO) { runCatching { app.resumeUploads() } }
+        // A worker can refresh the directory after client_not_found while this screen is open.
+        scope.launch {
+            ServerStore.clientChanges.drop(1).collectLatest {
+                val account = store.account
+                val rows = withContext(Dispatchers.IO) { store.cached() }
+                if (account == store.account) update(rows)
+            }
+        }
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { app.resumeUploads() }
+            } catch (_: Exception) {
+                sendError = ApiFailure(R.string.api_queue_error)
+            }
+        }
     }
 
     fun open(receipts: List<Receipt> = emptyList()) {
@@ -90,7 +107,7 @@ internal class ServerModel(private val app: Application, private val scope: Coro
         val message = note
         prepare {
             val parts = withContext(Dispatchers.IO) {
-                app.outbox().prepare(account, client, type, message) { app.contentResolver.stage(it, files) }
+                app.outbox().prepare(account, client.identity(), type, message) { app.contentResolver.stage(it, files) }
             }
             sources = emptyList()
             note = ""
@@ -127,9 +144,9 @@ internal class ServerModel(private val app: Application, private val scope: Coro
     fun retry(batch: PendingBatch) {
         val client = selected ?: return
         val account = store.account ?: return
-        if (!batch.stopped || batch.client.id != client.id || client !in clients) return
+        if (!batch.canRetryFor(client) || client !in clients) return
         prepare {
-            val next = batch.copy(account = account, client = client, stopped = false, error = "", retryAt = 0)
+            val next = batch.copy(account = account, client = client.identity(), stopped = false, error = "", retryAt = 0)
             withContext(Dispatchers.IO) { app.outbox().replace(batch, listOf(next)) }
             schedule(listOf(next), retry = true)
         }
@@ -172,7 +189,7 @@ internal class ServerModel(private val app: Application, private val scope: Coro
     }
 
     fun save(credentials: Credentials) {
-        if (saving) return
+        if (saving || preparing) return
         saving = true
         scope.launch {
             sync?.cancelAndJoin()

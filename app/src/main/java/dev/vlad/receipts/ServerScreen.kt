@@ -1,6 +1,9 @@
 package dev.vlad.receipts
 
+import android.content.ActivityNotFoundException
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -79,13 +82,12 @@ internal fun FailureMessage(error: ApiFailure) {
 @Composable
 private fun ColumnScope.ServerClients(server: ServerModel, scan: () -> Unit) {
     Header(stringResource(R.string.server_clients), server::back) {
-        TextButton({ server.page = ServerPage.Settings }) { Text(stringResource(R.string.settings)) }
+        TextButton({ server.page = ServerPage.Settings }, enabled = !server.preparing) { Text(stringResource(R.string.settings)) }
     }
-    val picker = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()
-    ) { if (it.isNotEmpty()) server.importFiles(it) }
+    val picker = rememberLauncherForActivityResult(OpenMultipleDocuments()) { if (it.isNotEmpty()) server.importFiles(it) }
     var query by remember { mutableStateOf("") }
     Column(Modifier.weight(1f).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (server.preparing) LinearProgressIndicator(Modifier.fillMaxWidth())
         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
             label = { Text(stringResource(R.string.api_search)) })
         PullToRefreshBox(server.refreshing, server::refresh, Modifier.weight(1f)) {
@@ -96,7 +98,7 @@ private fun ColumnScope.ServerClients(server: ServerModel, scan: () -> Unit) {
                 if (rows.isEmpty() && !server.refreshing) item { Text(stringResource(R.string.api_empty), color = Muted) }
                 items(rows, key = { it.id }) { client ->
                     val active = server.selected?.id == client.id
-                    Surface(onClick = { server.selected = client }, shape = RoundedCornerShape(18.dp),
+                    Surface(onClick = { server.selected = client }, enabled = !server.preparing, shape = RoundedCornerShape(18.dp),
                         color = if (active) Leaf else Color.White) {
                         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -109,11 +111,17 @@ private fun ColumnScope.ServerClients(server: ServerModel, scan: () -> Unit) {
                 }
             }
         }
-        server.selected?.let {
+        if (!server.preparing) server.selected?.let {
             Text(it.name, color = Pine, fontWeight = FontWeight.Bold)
             if (server.sources.isEmpty()) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    TextButton({ picker.launch(supportedTypes.values.distinct().toTypedArray()) }) {
+                    TextButton({
+                        try {
+                            picker.launch(supportedTypes.values.distinct().toTypedArray())
+                        } catch (_: ActivityNotFoundException) {
+                            server.sendError = ApiFailure(R.string.gallery_error)
+                        }
+                    }, enabled = !server.preparing) {
                         Text(stringResource(R.string.api_files))
                     }
                     TextButton({ server.page = ServerPage.Queue }) { Text(stringResource(R.string.api_history)) }
