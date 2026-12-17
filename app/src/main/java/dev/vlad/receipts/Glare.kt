@@ -1,12 +1,14 @@
 package dev.vlad.receipts
 
 /** Frame luminance at the same scale as Sharpness.check. */
-internal fun localGlare(gray: IntArray, w: Int, h: Int): Boolean {
+internal fun localGlare(
+    gray: IntArray, w: Int, h: Int, region: ReceiptDetector.Paper = ReceiptDetector.Paper(0, 0, w, h)
+): Boolean {
     require(gray.size == w * h)
     val side = (maxOf(w, h) / 60).coerceAtLeast(8)
     val area = side * side
-    val cols = w / side
-    val rows = h / side
+    val cols = region.width / side
+    val rows = region.height / side
     val clipped = BooleanArray(cols * rows)
     val printed = BooleanArray(cols * rows)
     for (row in 0 until rows) for (col in 0 until cols) {
@@ -14,7 +16,7 @@ internal fun localGlare(gray: IntArray, w: Int, h: Int): Boolean {
         var paper = 0
         var ink = 0
         for (y in row * side until (row + 1) * side) {
-            val start = y * w + col * side
+            val start = (region.top + y) * w + region.left + col * side
             for (p in start until start + side) {
                 when (gray[p]) {
                     in 249..255 -> white++

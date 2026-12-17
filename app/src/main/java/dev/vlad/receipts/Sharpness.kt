@@ -14,15 +14,27 @@ internal fun IntArray.toLumaInPlace(): IntArray {
     return pixels
 }
 
+// A coarse mask or a focus hint alone cannot exclude parts of the frame.
+internal fun ReceiptDetector.Observation.qualityArea(w: Int, h: Int) = box?.takeIf {
+    printed && !clipped && it.left > 0 && it.top > 0 && it.right < w && it.bottom < h &&
+        min(it.width, it.height) >= 48
+}
+
 enum class Quality { CLEAR, BLURRY, DARK, BRIGHT, NO_DETAIL, TOO_SMALL, CLIPPED }
 
 /** Input is 8-bit luminance, with the longer edge scaled to at most 1200 px. */
 object Sharpness {
     const val SAMPLE_SIZE = 1200
 
-    fun check(gray: IntArray, width: Int, height: Int): Quality {
-        require(gray.size == width * height)
-        if (min(width, height) < 48 || max(width, height) < 480) return Quality.TOO_SMALL
+    fun check(gray: IntArray, width: Int, height: Int): Quality = check(gray, width, height, null)
+
+    internal fun check(gray: IntArray, stride: Int, frameHeight: Int, paper: ReceiptDetector.Paper?): Quality {
+        require(gray.size == stride * frameHeight)
+        if (min(stride, frameHeight) < 48 || max(stride, frameHeight) < 480) return Quality.TOO_SMALL
+        val width = paper?.width ?: stride
+        val height = paper?.height ?: frameHeight
+        if (min(width, height) < 48) return Quality.TOO_SMALL
+        val origin = if (paper == null) 0 else paper.top * stride + paper.left
 
         // Ignore the outer edges of the sheet and require detail in separate regions.
         val columns = (width / 150).coerceIn(2, 6)
@@ -47,20 +59,20 @@ object Sharpness {
                 var crispEdges = 0
                 for (y in y0 until y0 + stepY) {
                     for (x in x0 until x0 + stepX) {
-                        val i = y * width + x
+                        val i = origin + y * stride + x
                         light += gray[i]
                         if (gray[i] >= 249) clipped++
                         // Smooth across the edge to suppress high-frequency sensor noise.
-                        val gx = abs(gray[i + 1] + gray[i + width + 1] -
-                            gray[i - 1] - gray[i + width - 1]) / 2
-                        val gy = abs(gray[i + width] + gray[i + width + 1] -
-                            gray[i - width] - gray[i - width + 1]) / 2
+                        val gx = abs(gray[i + 1] + gray[i + stride + 1] -
+                            gray[i - 1] - gray[i + stride - 1]) / 2
+                        val gy = abs(gray[i + stride] + gray[i + stride + 1] -
+                            gray[i - stride] - gray[i - stride + 1]) / 2
                         val slope = max(gx, gy)
                         if (slope < 20) continue
                         edges++
                         // A narrow edge changes most of its brightness in two pixels.
                         val wide = if (gx >= gy) abs(gray[i + 3] - gray[i - 3])
-                            else abs(gray[i + 3 * width] - gray[i - 3 * width])
+                            else abs(gray[i + 3 * stride] - gray[i - 3 * stride])
                         if (slope >= 42 && slope * 10 >= wide * 7) crispEdges++
                     }
                 }

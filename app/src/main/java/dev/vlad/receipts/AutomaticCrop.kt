@@ -5,7 +5,7 @@ import dev.vlad.receipts.ReceiptDetector.Paper
 /** The selected JPEG's own detail sample, never the live preview or a donor exposure. */
 internal data class CaptureOutline(val w: Int, val h: Int, val paper: Paper?, val mask: Paper?)
 
-private fun Paper.scaleOut(w: Int, h: Int, width: Int, height: Int) = Paper(
+internal fun Paper.scaleOut(w: Int, h: Int, width: Int, height: Int) = Paper(
     left * width / w, top * height / h,
     (right * width + w - 1) / w, (bottom * height + h - 1) / h
 )

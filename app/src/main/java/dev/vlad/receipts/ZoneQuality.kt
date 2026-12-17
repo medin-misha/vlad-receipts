@@ -6,17 +6,19 @@ import org.opencv.core.Mat
 internal data class ZoneQuality(val blurry: Boolean, val score: Double)
 
 /** Frame luminance with the longer edge at most 1700 px, after Sharpness.check. */
-internal fun zoneQuality(gray: Mat, focus: AdaptiveFocus? = null): ZoneQuality {
+internal fun zoneQuality(
+    gray: Mat, focus: AdaptiveFocus? = null, area: ReceiptDetector.Paper? = null
+): ZoneQuality {
     require(!gray.empty() && gray.type() == CvType.CV_8UC1)
     // Skip the outer edges of the frame. A narrow roll may need just one column.
-    fun cuts(size: Int): IntArray {
+    fun cuts(size: Int, start: Int): IntArray {
         val margin = size / 20
         val count = ((size + 90) / 180).coerceIn(1, 8)
-        return IntArray(count + 1) { margin + it * (size - 2 * margin) / count }
+        return IntArray(count + 1) { start + margin + it * (size - 2 * margin) / count }
     }
 
-    val x = cuts(gray.cols())
-    val y = cuts(gray.rows())
+    val x = cuts(area?.width ?: gray.cols(), area?.left ?: 0)
+    val y = cuts(area?.height ?: gray.rows(), area?.top ?: 0)
     val zones = TextZones()
     SharpnessBuffers().use { buffers ->
         for (row in 0 until y.lastIndex) for (col in 0 until x.lastIndex) {

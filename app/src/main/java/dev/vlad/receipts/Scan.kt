@@ -74,7 +74,9 @@ data class Scan(val image: Bitmap, val quality: Quality, val fromCamera: Boolean
 
         private fun inspect(image: Bitmap): Quality {
             val sample = DetailSample(image)
-            return Sharpness.check(sample.gray, sample.width, sample.height)
+            val area = ReceiptDetector().observe(sample.gray, sample.width, sample.height)
+                .qualityArea(sample.width, sample.height)
+            return Sharpness.check(sample.gray, sample.width, sample.height, area)
         }
     }
 }

@@ -15,6 +15,32 @@ class SharpnessTest {
     private fun ink(x: Int, y: Int) = y % 38 in 1..16 && x % 14 in 0..3 && x in 90..620
     private fun check(image: IntArray) = Sharpness.check(image, width, height)
 
+    @Test fun narrowPaperHasTheSameQualityOnAnyTable() {
+        for (background in listOf(12, 65, 125)) {
+            val frame = image { x, y ->
+                when {
+                    x !in 300..419 || y !in 50..1149 -> background
+                    x in 310..409 && x % 12 < 4 && y % 38 < 15 -> 38
+                    else -> 225
+                }
+            }
+            val seen = ReceiptDetector().observe(frame, width, height)
+            val area = requireNotNull(seen.qualityArea(width, height))
+            assertEquals(Quality.CLEAR, Sharpness.check(frame, width, height, area))
+            if (background == 12) assertEquals(Quality.DARK, check(frame))
+            assertEquals(null, seen.copy(printed = false).qualityArea(width, height))
+            assertEquals(null, seen.copy(clipped = true).qualityArea(width, height))
+        }
+    }
+
+    @Test fun sharpBackgroundDoesNotCoverAFeaturelessSheet() {
+        val area = ReceiptDetector.Paper(120, 100, 320, 1050)
+        val frame = image { x, y ->
+            if (x in 120..319 || !ink(x, y)) 220 else 40
+        }
+        assertEquals(Quality.NO_DETAIL, Sharpness.check(frame, width, height, area))
+    }
+
     @Test fun focusedText() {
         assertEquals(Quality.CLEAR, check(image { x, y -> if (ink(x, y)) 50 else 230 }))
     }
