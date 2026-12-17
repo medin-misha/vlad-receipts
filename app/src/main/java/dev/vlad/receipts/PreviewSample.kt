@@ -36,10 +36,17 @@ class PreviewSample(gray: IntArray, private val width: Int, private val paper: P
     /** Compare local stroke contrast, so a change of exposure need not start a new shot. */
     internal fun changedPrint(gray: IntArray, w: Int, box: Paper): Boolean {
         if (w != width || gray.size / 4 != values.size) return false
-        val dx = maxOf(5, box.width / 12)
-        val dy = maxOf(5, box.height / 12)
+        // Include prices and dates close to the rim on a stationary, bounded sheet.
+        val inset = if (box == paper && box.width < w && box.height < gray.size / w) 32 else 12
+        val dx = maxOf(5, box.width / inset)
+        val dy = maxOf(5, box.height / inset)
         // A single changed row can be much smaller than the surrounding table.
         val minimum = maxOf(8, box.width * box.height / 6_400)
+        // Five high-contrast changes in a glyph-sized neighbourhood are evidence
+        // even on a large page. Keep positions only for this comparison.
+        val recent = IntArray(5)
+        var strong = 0
+        var local = false
         var added = 0
         var removed = 0
         var retained = 0
@@ -58,11 +65,19 @@ class PreviewSample(gray: IntArray, private val width: Int, private val paper: P
                     before > 32 && after <= 12 -> removed++
                 }
                 if (added >= minimum && removed >= minimum) return true
+                if (!local && (before <= 12 && after >= 64 || after <= 12 && before >= 64)) {
+                    recent[strong++ % recent.size] = p
+                    if (strong >= recent.size) {
+                        val firstRow = recent[strong % recent.size] / w
+                        local = y - firstRow in 1..16 && recent.all { abs(it % w - p % w) <= 16 }
+                    }
+                }
             }
         }
         // An added or missing line is sufficient if other ink is still clearly visible.
         // Uniform disappearance of the print during refocus is not a replacement.
         val changed = maxOf(added, removed)
-        return changed >= minimum && retained >= changed
+        return changed >= minimum && retained >= changed ||
+            local && retained >= maxOf(24, changed * 3)
     }
 }

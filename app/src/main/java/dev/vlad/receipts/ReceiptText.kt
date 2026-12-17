@@ -41,10 +41,16 @@ internal object ReceiptText {
                 val mismatch = shorter.indices.firstOrNull { shorter[it] != longer[it] } ?: shorter.size
                 if ((mismatch until shorter.size).any { shorter[it] != longer[it + 1] }) return false
             }
-            val matchingText = words.intersect(other.words).size * 2 >=
-                maxOf(1, words.size, other.words.size)
-            return sameNumber || matchingText || (minute != null && minute == other.minute) ||
-                (shorter.size >= 3 && shorter == longer)
+            if (sameNumber) return true
+            val common = words.intersect(other.words)
+            val matchingText = common.size * 2 >= maxOf(1, words.size, other.words.size)
+            if (matchingText) return true
+            // Two different merchants can sell items at identical prices in the same minute.
+            // Reserve the numeric fallback for sparse recognition or overlapping names.
+            fun Set<String>.names() = filterNot { total.matches(it) || payment.matches(it) }
+            if (words.names().size >= 2 && other.words.names().size >= 2 && common.names().isEmpty())
+                return false
+            return (minute != null && minute == other.minute) || (shorter.size >= 3 && shorter == longer)
         }
     }
 

@@ -51,6 +51,27 @@ class PreviewSampleTest {
         assertTrue(saved.unchanged(image, w, Paper(0, 0, w, h)))
     }
 
+    @Test fun oneChangedDigitOnALargeSheetCanRearmButScatteredNoiseCannot() {
+        val width = 720
+        val area = Paper(120, 50, 600, 1150)
+        val original = IntArray(width * 1200) {
+            val x = it % width
+            val y = it / width
+            if (x in 140..370 && x % 10 < 3 && y % 30 < 12 ||
+                x in 557..559 && y in 1080..1095) 38 else 225
+        }
+        // Replace a 1 by a 7 near the bottom of the sheet.
+        val next = original.clone()
+        for (y in 1080..1082) for (x in 550..556) next[y * width + x] = 38
+        val saved = PreviewSample(original, width, area)
+        assertFalse(saved.unchanged(next, width, area))
+        assertFalse(PreviewSample(next, width, area).unchanged(original, width, area))
+        val noisy = original.clone()
+        for (y in 200..800 step 40) noisy[y * width + 520] = 38
+        assertTrue(saved.unchanged(noisy, width, area))
+        assertTrue(saved.unchanged(IntArray(original.size) { 225 }, width, area))
+    }
+
     @Test fun alignedThinFaintStrokesCannotHideBetweenSamples() {
         val width = 360
         val roll = Paper(164, 35, 196, 445)

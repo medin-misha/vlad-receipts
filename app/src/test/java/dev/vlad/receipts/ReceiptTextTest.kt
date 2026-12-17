@@ -19,6 +19,15 @@ class ReceiptTextTest {
         assertFalse(original.sameAs(other))
     }
 
+    @Test fun equalPricesAloneDoNotMergeDifferentMerchantsWithLegibleNames() {
+        fun read(vararg lines: String) = requireNotNull(ReceiptText.signature(lines.toList()))
+        val a = read("TEST MART", "Coffee 4.50", "Cake 3.20", "TOTAL 7.70")
+        val b = read("NORTH SHOP", "Apple 3.20", "Tea 4.50", "TOTAL 7.70")
+        assertFalse(a.sameAs(b))
+        assertFalse(b.sameAs(a))
+        assertTrue(a.sameAs(read("3.20", "4.50", "TOTAL 7.70")))
+    }
+
     @Test fun recognizesAmountsAndDatesWithoutNeedingCyrillicWords() {
         assertTrue(ReceiptText.matches(listOf("14.12.2026", "13:15", "84,00")))
         assertTrue(ReceiptText.matches(listOf("Bread 2,40", "Total", "2,40 EUR")))
