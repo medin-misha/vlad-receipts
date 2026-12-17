@@ -51,10 +51,23 @@ class ReceiptDetector(private val allowCurvedGrip: Boolean = false) {
         }
         if (sheet != null) return Observation(sheet, true, true)
         if (min(w, h) < 70) return Observation(null, false, false)
+        val pool = clippedSheet ?: merged
+        if (pool != null) recoverRoll(gray, w, h, pool)?.let { return it }
         if (clippedSheet != null) return Observation(focusHint, false, paperVisible, true)
         // A visible but unfocused sheet can trigger metering only, never the shutter.
         val text = hasTextCandidate(gray, w, h)
         return Observation(if (text) Paper(0, 0, w, h) else focusHint, text, paperVisible)
+    }
+
+    /** Only the search window comes from a light pool or a prediction. */
+    internal fun recoverRoll(gray: IntArray, w: Int, h: Int, window: Paper): Observation? {
+        if (!window.overlapsCenter(w, h)) return null
+        val roll = ReceiptCorners.litRoll(gray, w, h, window) ?: return null
+        val white = quantile(center, center.sum() * 3 / 4)
+        if (!printed(gray, w, roll, white) ||
+            hasOutsideInk(gray, w, Paper(0, 0, w, h), roll, checkStrokes = true, paperFloor = white)) return null
+        clippedSheet = null
+        return Observation(roll, true, true)
     }
 
     // On a textured table the torch can join a small receipt to a bright

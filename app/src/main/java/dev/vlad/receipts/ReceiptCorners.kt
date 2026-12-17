@@ -207,6 +207,76 @@ object ReceiptCorners {
         return corners
     }
 
+    /** A torch can make the table brighter than either end of a narrow roll.
+     * Fit both long edges from local transitions, then verify the two ends
+     * independently. All four lines must cross inside the sensor. */
+    internal fun litRoll(
+        gray: IntArray, w: Int, h: Int, pool: ReceiptDetector.Paper
+    ): ReceiptDetector.Paper? {
+        val horizontal = w > h
+        val across = if (horizontal) w else 1
+        val along = if (horizontal) 1 else w
+        val width = min(w, h)
+        val height = max(w, h)
+        val start = if (horizontal) pool.left else pool.top
+        val end = if (horizontal) pool.right else pool.bottom
+        val length = end - start
+        if (length < height * .55 || length < 200 || start < 5 || end > height - 5) return null
+
+        // Require a sustained light side of a step. An individual bright
+        // pixel on wood and the reverse edge of a letter do not define paper.
+        fun edge(base: Int, stride: Int, from: Int, to: Int): Int {
+            val step = if (from < to) 1 else -1
+            val d = step * stride
+            var peak = 0
+            for (p in min(from, to)..max(from, to) step 3)
+                peak = max(peak, gray[base + p * stride])
+            val floor = max(135, peak - 32)
+            var p = from
+            while (p != to) {
+                val i = base + p * stride
+                if (gray[i] >= floor && gray[i + d] >= floor && gray[i + 2 * d] >= floor &&
+                    gray[i] + gray[i + d] + gray[i + 2 * d] -
+                    gray[i - 2 * d] - gray[i - 3 * d] - gray[i - 4 * d] >= 60)
+                    return if (step > 0) p else p + 1
+                p += step
+            }
+            return -1
+        }
+        fun Line.at(index: Int) = (intercept + index * slope).toInt()
+        fun side(from: Int) = fit(IntArray(length) { i ->
+            edge((start + i) * along, across, from, width / 2)
+        }, max(2.5, width * .006))
+        val left = side(4) ?: return null
+        val right = side(width - 5) ?: return null
+        val span = right.at(length / 2) - left.at(length / 2)
+        if (span !in 48..length / 3 || abs(left.slope - right.slope) > .08) return null
+        val inset = span / 10
+        val count = span - 2 * inset
+        val radius = min(length / 6, span / 2)
+        fun tip(top: Boolean): Line? {
+            val origin = left.at(if (top) 0 else length) + inset
+            if (origin < 0 || origin + count > width) return null
+            val from = if (top) max(4, start - radius) else min(height - 5, end + radius)
+            val to = if (top) start + radius else end - radius
+            val line = fit(IntArray(count) { i ->
+                edge((origin + i) * across, along, from, to)
+            }, max(3.0, span * .025)) ?: return null
+            if (abs(line.slope) > .25) return null
+            return Line(line.slope, line.intercept - origin * line.slope)
+        }
+        val top = tip(true) ?: return null
+        val bottom = tip(false) ?: return null
+        val y0 = min(top.at(left.at(0)), top.at(right.at(0))) - 2
+        val y1 = max(bottom.at(left.at(length)), bottom.at(right.at(length))) + 3
+        val x0 = min(left.at(y0 - start), left.at(y1 - start)) - 2
+        val x1 = max(right.at(y0 - start), right.at(y1 - start)) + 3
+        if (x0 < 3 || x1 > width - 3 || y0 < 3 || y1 > height - 3 ||
+            y1 - y0 < height * .55 || x1 - x0 > (y1 - y0) / 3) return null
+        return if (horizontal) ReceiptDetector.Paper(y0, x0, y1, x1)
+            else ReceiptDetector.Paper(x0, y0, x1, y1)
+    }
+
     private fun quantile(histogram: IntArray, rank: Int): Int {
         var count = 0
         for (i in histogram.indices) {
