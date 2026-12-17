@@ -150,6 +150,7 @@ internal fun BatchMailScreen(series: ReceiptSeries, close: () -> Unit) {
             }
             if (count > 1) Text(stringResource(R.string.mail_parts, count), color = Pine)
             if (archives.isEmpty()) {
+                MailPresets(fields, !preparing, valid) { fields = it }
                 MailForm(fields, valid, !preparing) { fields = it }
                 Text(stringResource(R.string.mail_hint), color = Muted)
             } else {
