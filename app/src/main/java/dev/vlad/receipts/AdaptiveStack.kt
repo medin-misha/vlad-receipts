@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Rect
 import dev.vlad.receipts.ReceiptDetector.Paper
-import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import org.opencv.android.Utils
@@ -14,13 +13,13 @@ import org.opencv.imgproc.Imgproc
 
 /** Keep the best original intact until the composite itself passes the normal checks. */
 internal fun adaptiveStack(
-    best: Scan, others: List<ByteBuffer>, decode: (ByteBuffer) -> Scan, sweep: FocusSweep? = null
+    best: Scan, donors: List<() -> Scan>, sweep: FocusSweep? = null
 ): Scan {
     var composite: Bitmap? = null
     try {
-        for (bytes in others) {
+        for (load in donors) {
             val donor = try {
-                decode(bytes.duplicate())
+                load()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -28,6 +27,7 @@ internal fun adaptiveStack(
             }
             try {
                 if (donor.quality == Quality.CLIPPED) continue
+                donor.takeAnalysis()?.close()
                 val improved = sharperBands(composite ?: best.image, donor.image, sweep) ?: continue
                 composite?.recycle()
                 composite = improved

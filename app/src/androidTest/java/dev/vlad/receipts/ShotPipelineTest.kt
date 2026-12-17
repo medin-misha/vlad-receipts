@@ -68,22 +68,64 @@ class ShotPipelineTest {
         best.release()
     }
 
-    @Test fun bothPlannedFramesCompeteEvenWhenTheFirstOneIsClear() = runBlocking {
-        val sweep = checkNotNull(FocusSweep.plan(IntArray(360 * 720), 360, 720,
-            ReceiptDetector.Paper(80, 60, 280, 660)))
+    private fun plannedPair() = checkNotNull(FocusSweep.plan(IntArray(360 * 720), 360, 720,
+        ReceiptDetector.Paper(80, 60, 280, 660)))
+
+    @Test fun bothHalvesDecodeOnceAndTheFirstStartsBeforeTheSecondShot() = runBlocking {
+        val sweep = plannedPair()
         assertEquals(2, sweep.targets.size)
         val shots = List(sweep.targets.size) { scan(60.0 + it) }
-        val donors = mutableListOf<Int>()
+        val started = CompletableDeferred<Unit>()
+        val decoded = mutableListOf<Int>()
         val pipeline = ShotPipeline(this, sweep, fullDecode = {
-            donors.add(it.get(0).toInt())
-            error("Bad donor")
-        }) { ShotCandidate(shots[it.get(0).toInt()], source = it) }
-        for (i in shots.indices) pipeline.offer(frame(i))
+            val index = it.get(0).toInt()
+            decoded.add(index)
+            started.complete(Unit)
+            shots[index]
+        }) { error("Unexpected preview decode") }
+        pipeline.offer(frame(0))
+        withTimeout(5000) { started.await() }
+        pipeline.offer(frame(1))
         val selected = pipeline.finish()
         assertSame(shots.last(), selected)
-        assertEquals(listOf(0), donors)
-        assertTrue(shots.dropLast(1).all { it.image.isRecycled })
+        assertEquals(listOf(0, 1), decoded)
+        assertTrue(shots.first().image.isRecycled)
+        assertFalse(selected.image.isRecycled)
         selected.release()
+    }
+
+    @Test fun failedOrMissingHalfKeepsTheUsableFullFrame() = runBlocking {
+        for (bad in 0..3) {
+            val good = scan(75.0)
+            val pipeline = ShotPipeline(this, plannedPair(), fullDecode = {
+                val index = it.get(0).toInt()
+                if (index == bad) error("Damaged JPEG")
+                if (bad == 3 && index == 1) throw OutOfMemoryError("Second bitmap")
+                good
+            }) { error("Unexpected preview decode") }
+            pipeline.offer(frame(0))
+            if (bad != 2) pipeline.offer(frame(1))
+            assertSame(good, pipeline.finish())
+            assertFalse(good.image.isRecycled)
+            good.release()
+        }
+    }
+
+    @Test fun cancellingBeforeThePairClosesReleasesBothOriginals() = runBlocking {
+        val shots = listOf(scan(62.0), scan(72.0))
+        val decoded = CompletableDeferred<Unit>()
+        coroutineScope {
+            val pipeline = ShotPipeline(this, plannedPair(), fullDecode = {
+                val index = it.get(0).toInt()
+                if (index == 1) decoded.complete(Unit)
+                shots[index]
+            })
+            pipeline.offer(frame(0))
+            pipeline.offer(frame(1))
+            withTimeout(5000) { decoded.await() }
+            pipeline.cancel()
+        }
+        assertTrue(shots.all { it.image.isRecycled })
     }
 
     @Test fun cancellationDuringAssessmentDiscardsTheDecisionAndTheBitmap() = runBlocking {

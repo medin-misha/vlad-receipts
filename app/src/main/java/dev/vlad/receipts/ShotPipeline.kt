@@ -23,7 +23,12 @@ private fun assessJpeg(jpeg: ByteBuffer, sweep: FocusSweep?, reduce: Boolean): S
         if (reduced) TEXT_SIZE else side
     }
     // At or below the cap this is already the final image, including its OCR sample.
-    val scan = Scan.processAutomatic(bitmap, fromCamera = true, retainAnalysis = !reduced, sweep = sweep)
+    val scan = try {
+        Scan.processAutomatic(bitmap, fromCamera = true, retainAnalysis = !reduced, sweep = sweep)
+    } catch (error: Throwable) {
+        bitmap.recycle()
+        throw error
+    }
     return ShotCandidate(scan, if (reduced) jpeg else null, jpeg)
 }
 
@@ -34,19 +39,37 @@ internal class ShotPipeline(
     private val scope: CoroutineScope,
     sweep: FocusSweep? = null,
     fullDecode: (ByteBuffer) -> Scan = { assessJpeg(it, sweep, reduce = false).scan },
-    assess: (ByteBuffer) -> ShotCandidate = { assessJpeg(it, sweep, reduce = true) }
+    assess: (ByteBuffer) -> ShotCandidate = { assessJpeg(it, null, reduce = true) }
 ) {
     private val plan = CompletableDeferred<ExposurePlan>()
     // One JPEG per planned half, or the initial shot and up to two adaptive retries.
     private val frames = Channel<ByteBuffer>(capacity = sweep?.targets?.size ?: 3)
     private val winner = Channel<Scan>(onUndeliveredElement = { it.release() })
     private val worker = scope.launch(photoWorker) {
+        // A planned pair needs both originals for alignment. Decode the first while
+        // the camera focuses on the other half and keep both until the comparison.
+        var spare: Scan? = null
         try {
             val stack = mutableListOf<ByteBuffer>()
             val selected = selectShot({
                 ensureActive()
                 frames.receiveCatching().getOrNull()
+            }, discard = { scan ->
+                if (sweep == null || scan.quality == Quality.CLIPPED) scan.release()
+                else {
+                    spare?.release()
+                    spare = scan
+                }
             }) { bytes ->
+                if (sweep != null) {
+                    // A second full raster may not fit on a low-memory phone.
+                    // Treat it like a failed exposure and keep the usable original.
+                    return@selectShot try {
+                        ShotCandidate(fullDecode(bytes))
+                    } catch (error: OutOfMemoryError) {
+                        throw IllegalStateException("Insufficient memory for focus pair", error)
+                    }
+                }
                 val candidate = try {
                     assess(bytes)
                 } catch (error: Exception) {
@@ -54,9 +77,7 @@ internal class ShotPipeline(
                     throw error
                 }
                 val scan = candidate.scan
-                if (sweep != null) {
-                    if (scan.quality != Quality.CLIPPED) stack.add(bytes)
-                } else if (!plan.isCompleted) {
+                if (!plan.isCompleted) {
                     val targets = scan.refocus
                     if (targets.isNotEmpty()) stack.add(bytes)
                     plan.complete(ExposurePlan(targets.isNotEmpty() || scan.quality != Quality.CLEAR ||
@@ -71,13 +92,24 @@ internal class ShotPipeline(
                 ensureActive()
                 fullDecode(selected.original)
             }
-            val output = if (stack.size > 1 && scan.quality != Quality.CLIPPED) {
-                adaptiveStack(scan, stack.filter { it !== selected.source }, fullDecode, sweep)
-            } else scan
+            val other = spare
+            val output = when {
+                scan.quality == Quality.CLIPPED -> scan
+                other != null -> {
+                    spare = null // adaptiveStack owns the second original from here.
+                    adaptiveStack(scan, listOf({ other }), sweep)
+                }
+                stack.size > 1 -> adaptiveStack(scan, stack.filter { it !== selected.source }.map { jpeg ->
+                    { fullDecode(jpeg.duplicate()) }
+                })
+                else -> scan
+            }
             // The channel releases the winner if cancellation interrupts the transfer.
             winner.send(output)
         } catch (error: Exception) {
             winner.close(error)
+        } finally {
+            spare?.release()
         }
     }
 

@@ -16,7 +16,9 @@ internal fun bestShot(frames: List<ByteArray>, decode: (ByteArray) -> Scan): Sca
 }
 
 /** Both the live burst and the manual paths use the same ordering and tie-break. */
-internal inline fun <T : Any> selectShot(nextFrame: () -> T?, decode: (T) -> ShotCandidate): ShotCandidate {
+internal inline fun <T : Any> selectShot(
+    nextFrame: () -> T?, discard: (Scan) -> Unit = Scan::release, decode: (T) -> ShotCandidate
+): ShotCandidate {
     var best: ShotCandidate? = null
     var failure: Exception? = null
     try {
@@ -32,10 +34,10 @@ internal inline fun <T : Any> selectShot(nextFrame: () -> T?, decode: (T) -> Sho
             }
             val previous = best
             if (previous == null || shotOrder.compare(candidate.scan, previous.scan) > 0) {
-                previous?.scan?.release()
+                if (previous != null) discard(previous.scan)
                 best = candidate
             } else {
-                candidate.scan.release()
+                discard(candidate.scan)
             }
         }
         return best?.also { best = null } ?: throw (failure ?: IllegalArgumentException("No frames"))
